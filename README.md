@@ -25,8 +25,19 @@
 ## 环境要求
 
 - **Node.js** ≥ 20
-- **Rust** ≥ 1.77（GNU 或 MSVC 工具链均可）
+- **Rust** ≥ 1.77（GNU 工具链 + MinGW-w64 工具链）
 - **Windows 10/11**（依赖 WebView2 运行时，Win11 已预装）
+
+Windows GNU 工具链需要 `cargo`、`rustc`、`dlltool` 等在 PATH 中。本机已配置为：
+
+| 变量 | 值 |
+|---|---|
+| `CARGO_HOME` | `D:\Tools\rust\cargo` |
+| `RUSTUP_HOME` | `D:\Tools\rust\rustup` |
+| `PATH` 追加 | `D:\Tools\rust\cargo\bin`、`D:\Tools\w64devkit\w64devkit\bin` |
+
+以上均为用户级环境变量，配置后新开终端即可直接 `npm run bundle`，无需手动 export。
+`dlltool` 缺失时会在 `parking_lot_core` 编译阶段报 `program not found`。
 
 ---
 
@@ -50,15 +61,14 @@ npm run tauri build
 - 可执行文件：`src-tauri/target/release/快捷管家.exe`
 - NSIS 安装包：`src-tauri/target/release/bundle/nsis/快捷管家_0.1.0_x64-setup.exe`
 
-> 本仓库已将 `target` 目录重定向到 `.cargo/config.toml` 指定的纯 ASCII 路径，
-> 避免 MinGW `ld` 无法处理中文路径的问题。
+> 构建产物与源码同在仓库内，`src-tauri/target/` 已被 `.gitignore` 忽略。
 
 ---
 
 ## 目录结构
 
 ```
-快捷管家-完结/
+quick-butler/
 ├── src/                      # 前端（React + TS）
 │   ├── components/           # 标题栏、横幅、分组面板、按钮、编辑器
 │   ├── hooks/                # 拖拽排序
