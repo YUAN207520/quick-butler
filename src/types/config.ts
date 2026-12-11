@@ -1,0 +1,91 @@
+import { z } from "zod";
+
+/** 按钮可执行目标的类型 */
+export const targetKindSchema = z.enum(["url", "dir", "file", "app"]);
+export type TargetKind = z.infer<typeof targetKindSchema>;
+
+export const TARGET_KIND_LABEL: Record<TargetKind, string> = {
+  url: "网页链接",
+  dir: "本地目录",
+  file: "本地文件",
+  app: "电脑应用",
+};
+
+/** 按钮强调色。除默认灰白外，可自定义纯色或渐变色。 */
+export const accentSchema = z.enum([
+  "default",
+  "green",
+  "blue",
+  "orange",
+  "purple",
+  "red",
+  "pink",
+  "cyan",
+]);
+export type Accent = z.infer<typeof accentSchema>;
+
+export const ACCENT_LABEL: Record<Accent, string> = {
+  default: "默认",
+  green: "绿色",
+  blue: "蓝色",
+  orange: "橙色",
+  purple: "紫色",
+  red: "红色",
+  pink: "粉色",
+  cyan: "青色",
+};
+
+export const buttonSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1).max(40),
+  kind: targetKindSchema,
+  target: z.string(),
+  args: z.array(z.string()).default([]),
+  workDir: z.string().optional(),
+  accent: accentSchema.default("default"),
+  note: z.string().max(200).optional(),
+  /** 删除按钮后原位保留的空白占位，不参与容量计数，新增按钮会优先回填 */
+  placeholder: z.boolean().optional(),
+});
+export type ShortcutButton = z.infer<typeof buttonSchema>;
+
+/** 是否为空白占位 */
+export const isPlaceholder = (b: ShortcutButton): boolean => b.placeholder === true;
+
+/** 真实按钮数量（不含空白占位） */
+export const realButtonCount = (group: ShortcutGroup): number =>
+  group.buttons.reduce((n, b) => n + (isPlaceholder(b) ? 0 : 1), 0);
+
+/** 生成一个空白占位按钮 */
+export const createPlaceholder = (id: string): ShortcutButton => ({
+  id,
+  label: "空白",
+  kind: "url",
+  target: "",
+  args: [],
+  accent: "default",
+  placeholder: true,
+});
+
+export const groupSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1).max(24),
+  /** 该分组的列数（1~4），行数固定 10 行，容量 = 列数 × 10 */
+  columns: z.number().int().min(1).max(4).default(2),
+  buttons: z.array(buttonSchema),
+});
+export type ShortcutGroup = z.infer<typeof groupSchema>;
+
+/** 每个分组的固定行数与容量 */
+export const GROUP_ROWS = 10;
+export const groupCapacity = (group: ShortcutGroup): number =>
+  group.columns * GROUP_ROWS;
+
+export const appConfigSchema = z.object({
+  version: z.literal(1),
+  designer: z.string().max(60).default("Zheng Zhongping"),
+  groups: z.array(groupSchema),
+});
+export type AppConfig = z.infer<typeof appConfigSchema>;
+
+export const CONFIG_VERSION = 1 as const;

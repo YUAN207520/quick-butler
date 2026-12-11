@@ -1,0 +1,345 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ACCENT_LABEL,
+  TARGET_KIND_LABEL,
+  type Accent,
+  type ShortcutButton,
+  type TargetKind,
+} from "../types/config";
+import { KIND_ICON, IconClose, IconPlus, IconTrash } from "./Icons";
+import { confirmDialog } from "./ConfirmDialog";
+import { probeTarget, launchTarget } from "../lib/ipc";
+import { useConfigStore } from "../store/configStore";
+
+interface Props {
+  mode: "create" | "edit";
+  groupId: string;
+  button?: ShortcutButton;
+  /** 新增时回填的空位（空白占位按钮 id） */
+  slotId?: string;
+  onClose: () => void;
+  onNotify: (kind: "success" | "error" | "info", text: string) => void;
+}
+
+const KINDS: TargetKind[] = ["url", "dir", "file", "app"];
+const ACCENTS: Accent[] = ["default", "green", "blue", "orange", "purple", "red", "pink", "cyan"];
+
+const emptyButton = (): Omit<ShortcutButton, "id"> => ({
+  label: "",
+  kind: "url",
+  target: "",
+  args: [],
+  accent: "default",
+});
+
+export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify }: Props) {
+  const addButton = useConfigStore((s) => s.addButton);
+  const updateButton = useConfigStore((s) => s.updateButton);
+  const removeButton = useConfigStore((s) => s.removeButton);
+
+  const [label, setLabel] = useState(button?.label ?? "");
+  const [kind, setKind] = useState<TargetKind>(button?.kind ?? "url");
+  const [target, setTarget] = useState(button?.target ?? "");
+  const [argsText, setArgsText] = useState((button?.args ?? []).join(" "));
+  const [workDir, setWorkDir] = useState(button?.workDir ?? "");
+  const [accent, setAccent] = useState<Accent>(button?.accent ?? "default");
+  const [note, setNote] = useState(button?.note ?? "");
+  const [probing, setProbing] = useState(false);
+  const [probe, setProbe] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const dirty = useMemo(() => {
+    const base = button ?? emptyButton();
+    return (
+      label !== base.label ||
+      kind !== base.kind ||
+      target !== base.target ||
+      argsText !== (base.args ?? []).join(" ") ||
+      workDir !== (base.workDir ?? "") ||
+      accent !== base.accent ||
+      note !== (base.note ?? "")
+    );
+  }, [label, kind, target, argsText, workDir, accent, note, button]);
+
+  // 目标变化后清掉旧的校验结果
+  useEffect(() => setProbe(null), [target, kind]);
+
+  const buildPatch = (): Partial<ShortcutButton> => ({
+    label: label.trim() || "未命名按钮",
+    kind,
+    target: target.trim(),
+    args: argsText
+      .split(/\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+    workDir: workDir.trim() || undefined,
+    accent,
+    note: note.trim() || undefined,
+  });
+
+  const handleSave = () => {
+    if (!label.trim()) {
+      onNotify("error", "请填写按钮名称");
+      return;
+    }
+    if (mode === "create") {
+      const ok = addButton(
+        groupId,
+        {
+          ...emptyButton(),
+          ...buildPatch(),
+        } as Omit<ShortcutButton, "id">,
+        slotId,
+      );
+      if (!ok) {
+        onNotify("error", "该分组已满，请先删除按钮或在分组设置中增加列数");
+        return;
+      }
+      onNotify("success", `已新增「${label.trim()}」`);
+    } else if (button) {
+      updateButton(groupId, button.id, buildPatch());
+      onNotify("success", "已保存修改");
+    }
+    onClose();
+  };
+
+  const handlePick = async () => {
+    if (kind === "url") return;
+    try {
+      const { open: openDialog } = await import("@tauri-apps/plugin-dialog");
+      const picked = await openDialog({
+        title: kind === "dir" ? "选择目录" : kind === "file" ? "选择文件" : "选择可执行程序",
+        directory: kind === "dir",
+        multiple: false,
+        filters:
+          kind === "app"
+            ? [{ name: "可执行文件", extensions: ["exe", "bat", "cmd", "lnk"] }]
+            : undefined,
+      });
+      if (typeof picked === "string") setTarget(picked);
+    } catch (e) {
+      onNotify("error", `打开选择框失败：${String(e)}`);
+    }
+  };
+
+  const handleProbe = async () => {
+    setProbing(true);
+    try {
+      const res = await probeTarget({ kind, target, args: [], workDir });
+      setProbe(res);
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  const handleTest = async () => {
+    const res = await launchTarget({
+      kind,
+      target,
+      args: argsText.split(/\s+/).filter(Boolean),
+      workDir: workDir.trim() || undefined,
+    });
+    onNotify(res.ok ? "success" : "error", res.message);
+  };
+
+  const handleDelete = async () => {
+    if (!button) return;
+    const ok = await confirmDialog(
+      `确定删除按钮「${button.label}」？`,
+      "删除后该位置会保留为空白按钮，可随时重新填入。",
+    );
+    if (!ok) return;
+    removeButton(groupId, button.id);
+    onNotify("info", `已删除「${button.label}」，原位置已留空`);
+    onClose();
+  };
+
+  const canPick = kind === "dir" || kind === "file" || kind === "app";
+
+  /** 关闭前确认：有未保存改动时二次确认，避免误点丢失输入 */
+  const requestClose = useCallback(async () => {
+    if (!dirty) {
+      onClose();
+      return;
+    }
+    const ok = await confirmDialog("放弃未保存的修改？", "关闭后当前填写的内容将丢失。");
+    if (ok) onClose();
+  }, [dirty, onClose]);
+
+  return (
+    <>
+      <div className="drawer-backdrop" onClick={() => void requestClose()} />
+      <aside className="drawer" role="dialog" aria-label="按钮编辑器">
+        <div className="drawer-header">
+          <span className="drawer-title">{mode === "create" ? "新增按钮" : "编辑按钮"}</span>
+          <button className="drawer-close" onClick={() => void requestClose()} title="关闭">
+            <IconClose size={13} />
+          </button>
+        </div>
+
+        <div className="drawer-body">
+          <label className="field">
+            <span className="field-label">按钮名称</span>
+            <input
+              className="input"
+              value={label}
+              autoFocus
+              placeholder="例如：QFile / 项目文档 / Jira"
+              onChange={(e) => setLabel(e.target.value)}
+              maxLength={40}
+            />
+          </label>
+
+          <div className="field">
+            <span className="field-label">目标类型</span>
+            <div className="kind-picker">
+              {KINDS.map((k) => {
+                const Icon = KIND_ICON[k];
+                return (
+                  <button
+                    key={k}
+                    className={`kind-option${kind === k ? " active" : ""}`}
+                    onClick={() => setKind(k)}
+                    type="button"
+                  >
+                    <Icon size={16} />
+                    {TARGET_KIND_LABEL[k]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="field">
+            <span className="field-label">
+              {kind === "url" ? "网页地址" : kind === "dir" ? "目录路径" : kind === "file" ? "文件路径" : "程序路径"}
+            </span>
+            <div className="target-row">
+              <input
+                className="input"
+                value={target}
+                spellCheck={false}
+                placeholder={
+                  kind === "url"
+                    ? "https://example.com"
+                    : kind === "dir"
+                      ? "%USERPROFILE%\\Documents 或 D:\\Projects"
+                      : kind === "file"
+                        ? "C:\\path\\to\\file.xlsx"
+                        : "C:\\Program Files\\App\\app.exe"
+                }
+                onChange={(e) => setTarget(e.target.value)}
+              />
+              {canPick && (
+                <button className="pick-btn" type="button" onClick={handlePick}>
+                  浏览
+                </button>
+              )}
+            </div>
+            <span className="field-hint">
+              支持 %USERPROFILE%、%WINDIR%、%USERNAME% 等环境变量。
+            </span>
+            {probe && (
+              <span className={`field-hint ${probe.ok ? "ok" : "error"}`}>
+                {probe.ok ? "✓ " : "✕ "}
+                {probe.message}
+              </span>
+            )}
+          </div>
+
+          {kind === "app" && (
+            <>
+              <label className="field">
+                <span className="field-label">启动参数（可选，空格分隔）</span>
+                <input
+                  className="input"
+                  value={argsText}
+                  spellCheck={false}
+                  placeholder="--profile 默认"
+                  onChange={(e) => setArgsText(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">工作目录（可选）</span>
+                <input
+                  className="input"
+                  value={workDir}
+                  spellCheck={false}
+                  placeholder="C:\\Projects"
+                  onChange={(e) => setWorkDir(e.target.value)}
+                />
+              </label>
+            </>
+          )}
+
+          <div className="field">
+            <span className="field-label">按钮颜色</span>
+            <span className="field-hint">
+              {kind === "app"
+                ? "电脑应用类按钮默认使用橙青渐变底色，也可自行指定颜色。"
+                : "默认无底色；可按需为按钮添加一种颜色。"}
+            </span>
+            <div className="accent-picker">
+              {ACCENTS.map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  className={`accent-swatch ${a}${accent === a ? " selected" : ""}`}
+                  title={
+                    a === "default"
+                      ? kind === "app"
+                        ? "默认（应用按钮为橙青渐变）"
+                        : "默认（灰白，无底色）"
+                      : ACCENT_LABEL[a]
+                  }
+                  onClick={() => setAccent(a)}
+                >
+                  {accent === a && a !== "default" ? "✓" : null}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="field">
+            <span className="field-label">备注（可选）</span>
+            <input
+              className="input"
+              value={note}
+              placeholder="用途说明，会出现在按钮悬浮提示里"
+              onChange={(e) => setNote(e.target.value)}
+              maxLength={200}
+            />
+          </label>
+
+          <div className="field">
+            <button
+              className="tool-btn"
+              type="button"
+              onClick={handleTest}
+              disabled={!target.trim()}
+            >
+              <IconPlus size={12} />
+              立即测试打开
+            </button>
+          </div>
+        </div>
+
+        <div className="drawer-footer">
+          {mode === "edit" && (
+            <button className="tool-btn" onClick={handleDelete} title="删除此按钮">
+              <IconTrash size={13} />
+              删除
+            </button>
+          )}
+          <div className="spacer" />
+          {dirty && <span className="save-indicator">未保存</span>}
+          <button className="tool-btn" onClick={handleProbe} disabled={probing || !target.trim()}>
+            {probing ? "校验中…" : "校验"}
+          </button>
+          <button className="tool-btn primary" onClick={handleSave}>
+            {mode === "create" ? "添加" : "保存"}
+          </button>
+        </div>
+      </aside>
+    </>
+  );
+}

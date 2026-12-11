@@ -1,0 +1,4 @@
+[build]
+# GNU binutils 的 ld 无法稳定处理含中文的路径，
+# 这里将编译产物放到纯 ASCII 目录，源码路径仍保持在项目内。
+target-dir = "D:/uidq3834/targets/quick-butler"

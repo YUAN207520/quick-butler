@@ -1,0 +1,298 @@
+import { create } from "zustand";
+import { immer } from "zustand/middleware/immer";
+import type { Accent, AppConfig, ShortcutButton, ShortcutGroup, TargetKind } from "../types/config";
+import {
+  createPlaceholder,
+  groupCapacity,
+  isPlaceholder,
+} from "../types/config";
+import { createDefaultConfig } from "../lib/defaults";
+import { loadConfig, readConfigCache, saveConfig, writeConfigCache } from "../lib/persist";
+
+export type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
+
+interface SearchState {
+  query: string;
+  setQuery: (q: string) => void;
+}
+
+export const useSearchStore = create<SearchState>((set) => ({
+  query: "",
+  setQuery: (query) => set({ query }),
+}));
+
+interface EditModeState {
+  editing: boolean;
+  toggle: () => void;
+  setEditing: (v: boolean) => void;
+  /** 正在编辑的按钮，null 表示未打开抽屉 */
+  editingButtonId: string | null;
+  editingGroupId: string | null;
+  openButtonEditor: (groupId: string, buttonId: string) => void;
+  closeEditor: () => void;
+}
+
+export const useEditStore = create<EditModeState>((set) => ({
+  editing: false,
+  toggle: () => set((s) => ({ editing: !s.editing })),
+  setEditing: (v) => set({ editing: v }),
+  editingButtonId: null,
+  editingGroupId: null,
+  openButtonEditor: (groupId, buttonId) =>
+    set({ editingButtonId: buttonId, editingGroupId: groupId }),
+  closeEditor: () => set({ editingButtonId: null, editingGroupId: null }),
+}));
+
+interface ConfigState {
+  config: AppConfig;
+  loaded: boolean;
+  saveState: SaveState;
+  /** 内部按钮剪贴板（右键复制/粘贴用） */
+  clipboard: Omit<ShortcutButton, "id"> | null;
+  init: () => Promise<void>;
+  renameDesigner: (name: string) => void;
+  /** 重命名分组标题（编辑模式下双击分组标签） */
+  renameGroup: (groupId: string, title: string) => void;
+  /** 新增按钮；slotId 指定回填某空白占位，否则回填第一个占位；无空位且已满时返回 false */
+  addButton: (
+    groupId: string,
+    button: Omit<ShortcutButton, "id">,
+    slotId?: string,
+  ) => boolean;
+  updateButton: (groupId: string, buttonId: string, patch: Partial<ShortcutButton>) => void;
+  removeButton: (groupId: string, buttonId: string) => void;
+  /** 把按钮内容复制到内部剪贴板 */
+  copyButton: (groupId: string, buttonId: string) => boolean;
+  /** 把内部剪贴板内容粘贴成新按钮 */
+  pasteButton: (groupId: string, slotId?: string) => boolean;
+  /** 移动按钮；目标分组已满时返回 false */
+  moveButton: (fromGroupId: string, buttonId: string, toGroupId: string, index: number) => boolean;
+  setConfig: (config: AppConfig) => void;
+  /** 立即落盘所有待写入改动（窗口关闭前调用） */
+  flushPendingSave: () => Promise<void>;
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** 单调递增序号，保证同一毫秒内生成的 id 也不碰撞 */
+let idSeq = 0;
+
+/** 生成按钮/占位符 id：时间戳 + 递增序号 + 随机后缀，碰撞概率可忽略 */
+const makeId = (prefix: string) =>
+  `${prefix}_${Date.now().toString(36)}_${(idSeq++).toString(36)}_${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+
+export const useConfigStore = create<ConfigState>()(
+  immer((set, get) => {
+    /** 仅变更保存状态，不影响 config 引用，避免触发按钮重渲染 */
+    const setSaveState = (next: SaveState) => {
+      set((s) => {
+        s.saveState = next;
+      });
+    };
+
+    /** 变更后延迟合并保存，避免频繁写盘。 */
+    const scheduleSave = () => {
+      // 立即同步写一次 localStorage 热备份：即使进程在防抖窗口内被杀，下次启动也能恢复最新改动
+      writeConfigCache(get().config);
+      setSaveState("dirty");
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(async () => {
+        setSaveState("saving");
+        try {
+          await saveConfig(get().config);
+          setSaveState("saved");
+        } catch (e) {
+          console.error("保存失败", e);
+          setSaveState("error");
+        }
+      }, 400);
+    };
+
+    /** 立即保存待写入的改动（窗口关闭前调用）。 */
+    const flushPendingSave = async () => {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      if (get().saveState === "dirty" || get().saveState === "error") {
+        try {
+          await saveConfig(get().config);
+          setSaveState("saved");
+        } catch (e) {
+          console.error("关闭前保存失败", e);
+          setSaveState("error");
+        }
+      }
+    };
+
+    return {
+      config: readConfigCache() ?? createDefaultConfig(),
+      loaded: false,
+      saveState: "idle",
+      clipboard: null,
+
+      init: async () => {
+        const config = await loadConfig();
+        set((s) => {
+          s.config = config;
+          s.loaded = true;
+        });
+      },
+
+      renameDesigner: (name) => {
+        set((s) => {
+          s.config.designer = name.slice(0, 60);
+        });
+        scheduleSave();
+      },
+
+      renameGroup: (groupId, title) => {
+        const next = title.trim().slice(0, 24);
+        if (!next) return;
+        set((s) => {
+          const g = s.config.groups.find((x) => x.id === groupId);
+          if (g) g.title = next;
+        });
+        scheduleSave();
+      },
+
+      addButton: (groupId, button, slotId) => {
+        const id = makeId("btn");
+        let added = false;
+        set((s) => {
+          const target = s.config.groups.find((x) => x.id === groupId);
+          if (!target) return;
+          // slotId 只在指向空白占位时才有意义，指向已填按钮时不覆盖
+          const named =
+            slotId ? target.buttons.findIndex((b) => b.id === slotId && isPlaceholder(b)) : -1;
+          const slot = named >= 0 ? named : target.buttons.findIndex((b) => isPlaceholder(b));
+          const entry: ShortcutButton = { ...button, id };
+          if (slot >= 0) {
+            target.buttons[slot] = entry;
+            added = true;
+          } else if (target.buttons.length < groupCapacity(target)) {
+            target.buttons.push(entry);
+            added = true;
+          }
+        });
+        if (added) scheduleSave();
+        return added;
+      },
+
+      updateButton: (groupId, buttonId, patch) => {
+        set((s) => {
+          const g = s.config.groups.find((x) => x.id === groupId);
+          const b = g?.buttons.find((x) => x.id === buttonId);
+          if (b) Object.assign(b, patch);
+        });
+        scheduleSave();
+      },
+
+      copyButton: (groupId, buttonId) => {
+        const g = get().config.groups.find((x) => x.id === groupId);
+        const src = g?.buttons.find((b) => b.id === buttonId);
+        if (!src || isPlaceholder(src)) return false;
+        set((s) => {
+          s.clipboard = {
+            label: src.label,
+            kind: src.kind,
+            target: src.target,
+            args: [...src.args],
+            workDir: src.workDir,
+            accent: src.accent,
+            note: src.note,
+          };
+        });
+        return true;
+      },
+
+      /** 粘贴剪贴板中的按钮到指定占位；slotId 不传则回填第一个占位 */
+      pasteButton: (groupId, slotId) => {
+        const clip = get().clipboard;
+        if (!clip) return false;
+        const id = makeId("btn");
+        let pasted = false;
+        set((s) => {
+          const target = s.config.groups.find((x) => x.id === groupId);
+          if (!target) return;
+          // slotId 只在指向空白占位时才有意义，指向已填按钮时不覆盖
+          const named =
+            slotId ? target.buttons.findIndex((b) => b.id === slotId && isPlaceholder(b)) : -1;
+          const slot = named >= 0 ? named : target.buttons.findIndex((b) => isPlaceholder(b));
+          const entry: ShortcutButton = { ...clip, id };
+          if (slot >= 0) {
+            target.buttons[slot] = entry;
+            pasted = true;
+          } else if (target.buttons.length < groupCapacity(target)) {
+            target.buttons.push(entry);
+            pasted = true;
+          }
+        });
+        if (!pasted) return false;
+        scheduleSave();
+        return true;
+      },
+
+      /** 删除按钮：原位替换成空白占位，后面的按钮不前移。 */
+      removeButton: (groupId, buttonId) => {
+        let removed = false;
+        set((s) => {
+          const g = s.config.groups.find((x) => x.id === groupId);
+          const idx = g?.buttons.findIndex((b) => b.id === buttonId) ?? -1;
+          if (g && idx >= 0) {
+            g.buttons[idx] = createPlaceholder(makeId("ph"));
+            removed = true;
+          }
+        });
+        if (removed) scheduleSave();
+      },
+
+      moveButton: (fromGroupId, buttonId, toGroupId, index) => {
+        let moved = false;
+        set((s) => {
+          const fromG = s.config.groups.find((g) => g.id === fromGroupId);
+          const toG = s.config.groups.find((g) => g.id === toGroupId);
+          if (!fromG || !toG) return;
+          const idx = fromG.buttons.findIndex((b) => b.id === buttonId);
+          if (idx < 0) return;
+          // 跨分组时先在同一份 draft 上判断目标容量，避免多次调用读到旧快照
+          if (fromGroupId !== toGroupId) {
+            const hasSlot = toG.buttons.some((b) => isPlaceholder(b));
+            if (!hasSlot && toG.buttons.length >= groupCapacity(toG)) return;
+          }
+          const [btn] = fromG.buttons.splice(idx, 1);
+          if (fromGroupId !== toGroupId) {
+            // 源位置留空，避免后续按钮整体前移
+            fromG.buttons.splice(idx, 0, createPlaceholder(makeId("ph")));
+            const slot = toG.buttons.findIndex((b) => isPlaceholder(b));
+            if (slot >= 0) {
+              toG.buttons[slot] = { ...btn, placeholder: undefined };
+            } else {
+              const target = Math.max(0, Math.min(index, toG.buttons.length));
+              toG.buttons.splice(target, 0, btn);
+            }
+          } else {
+            const target = Math.max(0, Math.min(index, toG.buttons.length));
+            toG.buttons.splice(target, 0, btn);
+          }
+          moved = true;
+        });
+        if (moved) scheduleSave();
+        return moved;
+      },
+
+      setConfig: (config) => {
+        set((s) => {
+          s.config = config;
+        });
+        scheduleSave();
+      },
+
+      flushPendingSave,
+    };
+  }),
+);
+
+/** 供编辑器使用的类型便捷别名 */
+export type { Accent, ShortcutButton, ShortcutGroup, TargetKind };

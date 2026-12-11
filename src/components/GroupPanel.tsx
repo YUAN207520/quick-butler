@@ -1,0 +1,270 @@
+import { memo, useCallback, useMemo, useState } from "react";
+import type { ShortcutButton, ShortcutGroup } from "../types/config";
+import { GROUP_ROWS, groupCapacity, isPlaceholder, realButtonCount } from "../types/config";
+import { ShortcutTile, BlankTile } from "./ShortcutTile";
+import { CONTEXT_ICONS, openContextMenu } from "./ContextMenu";
+import { useButtonDrag } from "../hooks/useButtonDrag";
+import { useConfigStore } from "../store/configStore";
+
+interface Props {
+  group: ShortcutGroup;
+  /** 面板配色序号（0~3），不同分组使用不同的淡彩背景 */
+  tone: number;
+  query: string;
+  editing: boolean;
+  onLaunch: (groupId: string, button: ShortcutButton) => void;
+  onEdit: (groupId: string, button: ShortcutButton) => void;
+  onDelete: (groupId: string, button: ShortcutButton) => void;
+  addButtonTo: (groupId: string, slotId?: string) => void;
+  onNotify: (kind: "success" | "error" | "info", text: string) => void;
+}
+
+/**
+ * 分组面板：列数由 group.columns 决定，行数固定 GROUP_ROWS。
+ * 未填满的位置渲染空白按钮，保持网格整齐。
+ */
+export const GroupPanel = memo(function GroupPanel({
+  group,
+  tone,
+  query,
+  editing,
+  onLaunch,
+  onEdit,
+  onDelete,
+  addButtonTo,
+  onNotify,
+}: Props) {
+  const moveButton = useConfigStore((s) => s.moveButton);
+  const copyButton = useConfigStore((s) => s.copyButton);
+  const pasteButton = useConfigStore((s) => s.pasteButton);
+  const renameGroup = useConfigStore((s) => s.renameGroup);
+  const hasClipboard = useConfigStore((s) => s.clipboard !== null);
+
+  /** 编辑模式下双击分组名进入重命名 */
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
+
+  const commitTitle = () => {
+    if (titleDraft === null) return;
+    const next = titleDraft.trim();
+    if (next && next !== group.title) renameGroup(group.id, next);
+    setTitleDraft(null);
+  };
+
+  const capacity = groupCapacity(group);
+
+  const handleMove = useCallback(
+    (from: { groupId: string; buttonId: string; index: number }, to: { groupId: string; index: number }) => {
+      const ok = moveButton(from.groupId, from.buttonId, to.groupId, to.index);
+      if (!ok) onNotify("error", `「${group.title}」已满（${capacity} 个），无法移入`);
+    },
+    [moveButton, onNotify, group.title, capacity],
+  );
+
+  const { startDrag, dragOverButton, dropOnPanel, endDrag, draggingId, dropTarget } =
+    useButtonDrag(handleMove);
+
+  const visible = useMemo(() => {
+    if (!query.trim()) return group.buttons;
+    const q = query.trim().toLowerCase();
+    return group.buttons.filter(
+      (b) =>
+        !isPlaceholder(b) &&
+        (b.label.toLowerCase().includes(q) ||
+          b.target.toLowerCase().includes(q) ||
+          (b.note ?? "").toLowerCase().includes(q)),
+    );
+  }, [group.buttons, query]);
+
+  /** 按钮 id → 原始位置索引，避免渲染时逐个 findIndex 造成 O(n²) */
+  const indexById = useMemo(() => {
+    const map = new Map<string, number>();
+    group.buttons.forEach((b, i) => map.set(b.id, i));
+    return map;
+  }, [group.buttons]);
+
+  const isSearching = query.trim().length > 0;
+  // 占位按钮本身也作为格子渲染，只有未占满容量时才补空白
+  const blanks = isSearching ? 0 : Math.max(0, capacity - group.buttons.length);
+  const realCount = realButtonCount(group);
+  const hasSlot = group.buttons.some((b) => isPlaceholder(b)) || group.buttons.length < capacity;
+  const isFull = !hasSlot;
+
+  const handleAdd = useCallback(
+    (slotId?: string) => {
+      if (!slotId && isFull) {
+        onNotify("error", `「${group.title}」已满（${capacity} 个），点空白格可回填按钮`);
+        return;
+      }
+      addButtonTo(group.id, slotId);
+    },
+    [isFull, onNotify, group.title, capacity, addButtonTo, group.id],
+  );
+
+  /** 复制到内部剪贴板 */
+  const handleCopy = useCallback(
+    (_g: string, b: ShortcutButton) => {
+      const ok = copyButton(group.id, b.id);
+      if (ok) onNotify("info", `已复制「${b.label}」`);
+    },
+    [copyButton, group.id, onNotify],
+  );
+
+  /** 粘贴剪贴板按钮到指定格子 */
+  const handlePasteHere = useCallback(
+    (_g: string, b: ShortcutButton) => {
+      const ok = pasteButton(group.id, b.id);
+      if (!ok) onNotify("error", "剪贴板为空，或该位置无法粘贴");
+    },
+    [pasteButton, group.id, onNotify],
+  );
+
+  /** 搜索时不渲染占位与空白格，避免结果被空位稀释 */
+  const showPlaceholders = !isSearching;
+
+  return (
+    <section
+      className={`group-panel tone-${tone}`}
+      style={{ ["--group-cols" as string]: group.columns }}
+      onDragOver={(e) => {
+        if (!editing) return;
+        e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (!editing) return;
+        dropOnPanel(e, group.id, group.buttons.length);
+      }}
+    >
+      <div className="group-tab">
+        {titleDraft !== null ? (
+          <input
+            className="group-tab-input"
+            value={titleDraft}
+            maxLength={24}
+            autoFocus
+            spellCheck={false}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={commitTitle}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitTitle();
+              } else if (e.key === "Escape") {
+                setTitleDraft(null);
+              }
+            }}
+          />
+        ) : (
+          <span
+            className={`group-tab-title${editing ? " editable" : ""}`}
+            title={editing ? "双击重命名分组" : group.title}
+            onDoubleClick={() => {
+              if (editing) setTitleDraft(group.title);
+            }}
+          >
+            {group.title}
+          </span>
+        )}
+        <span className="group-count">
+          {realCount}/{capacity}
+        </span>
+      </div>
+
+      <div className={`group-body${isSearching ? " searching" : ""}`}>
+        {visible.map((button) => {
+          const originalIndex = indexById.get(button.id) ?? 0;
+          if (isPlaceholder(button)) {
+            if (!showPlaceholders) return null;
+            return (
+              <BlankTile
+                key={button.id}
+                fillable={editing}
+                dropEdge={
+                  dropTarget && dropTarget.groupId === group.id
+                    ? dropTarget.index === originalIndex
+                      ? "before"
+                      : dropTarget.index === originalIndex + 1
+                        ? "after"
+                        : null
+                    : null
+                }
+                onClick={() => handleAdd(button.id)}
+                onDragOver={(e) => {
+                  if (!editing) return;
+                  dragOverButton(e, group.id, originalIndex);
+                }}
+                onDrop={(e) => {
+                  if (!editing) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  dropOnPanel(e, group.id, originalIndex);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  openContextMenu(e.clientX, e.clientY, [
+                    {
+                      id: "add",
+                      label: "新增按钮",
+                      icon: CONTEXT_ICONS.add,
+                      onSelect: () => handleAdd(button.id),
+                    },
+                    {
+                      id: "paste",
+                      label: "粘贴到此",
+                      icon: CONTEXT_ICONS.paste,
+                      disabled: !hasClipboard,
+                      onSelect: () => {
+                        const ok = pasteButton(group.id, button.id);
+                        if (!ok) onNotify("error", "剪贴板为空，或该位置无法粘贴");
+                      },
+                    },
+                  ]);
+                }}
+              />
+            );
+          }
+          return (
+            <ShortcutTile
+              key={button.id}
+              button={button}
+              groupId={group.id}
+              index={originalIndex}
+              count={group.buttons.length}
+              editing={editing}
+              sortable={!isSearching}
+              dragging={draggingId === button.id}
+              dropTargetIndex={
+                !isSearching && dropTarget && dropTarget.groupId === group.id
+                  ? dropTarget.index
+                  : null
+              }
+              onLaunch={onLaunch}
+              onEdit={onEdit}
+              onCopy={handleCopy}
+              onPasteHere={handlePasteHere}
+              canPaste={hasClipboard}
+              onDelete={onDelete}
+              onDragStart={startDrag}
+              onDragOver={dragOverButton}
+              onDragEnd={endDrag}
+            />
+          );
+        })}
+
+        {Array.from({ length: blanks }).map((_, i) => (
+          <BlankTile key={`blank-${i}`} fillable={editing} onClick={() => handleAdd()} />
+        ))}
+
+        {visible.length === 0 && isSearching && (
+          <div className="empty-hint">没有匹配的按钮</div>
+        )}
+
+        {realCount === 0 && !editing && !isSearching && (
+          <div className="empty-hint">这个分组还没有按钮</div>
+        )}
+      </div>
+</section>
+  );
+});
+
+/** 供外部显示的容量常量 */
+export { GROUP_ROWS };

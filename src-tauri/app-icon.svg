@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff9ed4"/>
+      <stop offset="48%" stop-color="#f36fba"/>
+      <stop offset="100%" stop-color="#c9368f"/>
+    </linearGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#ffe6f4" stop-opacity="0.94"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0%" stop-color="#fff8b0"/>
+      <stop offset="55%" stop-color="#ffcf3d"/>
+      <stop offset="100%" stop-color="#ff9a1f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.28" cy="0.2" r="0.9">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#7d1a52" flood-opacity="0.35"/>
+    </filter>
+    <filter id="boltShadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#a8441a" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- 圆角底板 -->
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bg)" filter="url(#soft)"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#glow)"/>
+  <rect x="84" y="84" width="856" height="856" rx="190" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="10"/>
+
+  <!-- 快捷格 2x2 -->
+  <g filter="url(#soft)">
+    <rect x="240" y="240" width="250" height="250" rx="64" fill="url(#tile)"/>
+    <rect x="534" y="240" width="250" height="250" rx="64" fill="url(#tile)"/>
+    <rect x="240" y="534" width="250" height="250" rx="64" fill="url(#tile)"/>
+    <rect x="534" y="534" width="250" height="250" rx="64" fill="url(#tile)"/>
+  </g>
+
+  <!-- 右上角闪电（缩放到格子内） -->
+  <g transform="translate(337.6,131.4) scale(0.52)">
+    <path d="M637 268 L540 502 L606 502 L576 640 L700 458 L628 458 Z"
+          fill="url(#bolt)" stroke="#fff5cf" stroke-width="10" stroke-linejoin="round" filter="url(#boltShadow)"/>
+  </g>
+
+  <!-- 其余三格的圆点，表示可放置的快捷项 -->
+  <circle cx="365" cy="365" r="34" fill="#d64a9c" fill-opacity="0.72"/>
+  <circle cx="365" cy="659" r="34" fill="#d64a9c" fill-opacity="0.72"/>
+  <circle cx="659" cy="659" r="34" fill="#d64a9c" fill-opacity="0.72"/>
+</svg>

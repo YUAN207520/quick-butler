@@ -1,0 +1,78 @@
+import { useEffect } from "react";
+import { create } from "zustand";
+import { IconClose } from "./Icons";
+
+interface ConfirmState {
+  open: boolean;
+  message: string;
+  detail?: string;
+  resolve: ((ok: boolean) => void) | null;
+}
+
+const useConfirmStore = create<ConfirmState>(() => ({
+  open: false,
+  message: "",
+  resolve: null,
+}));
+
+/**
+ * 自绘确认对话框。Tauri WebView2 中原生 confirm 不可靠（
+ * 返回值恒为 true），因此统一走此实现。
+ */
+export function confirmDialog(message: string, detail?: string): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    // 若已有对话框未关闭，先以「取消」结束上一次等待，避免其 Promise 永久挂起
+    useConfirmStore.getState().resolve?.(false);
+    useConfirmStore.setState({ open: true, message, detail, resolve });
+  });
+}
+
+export function ConfirmDialog() {
+  const open = useConfirmStore((s) => s.open);
+  const message = useConfirmStore((s) => s.message);
+  const detail = useConfirmStore((s) => s.detail);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") finish(false);
+      if (e.key === "Enter") finish(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  if (!open) return null;
+
+  const finish = (ok: boolean) => {
+    const r = useConfirmStore.getState().resolve;
+    useConfirmStore.setState({ open: false, resolve: null });
+    r?.(ok);
+  };
+
+  return (
+    <>
+      <div className="confirm-backdrop" onClick={() => finish(false)} />
+      <div className="confirm-dialog" role="alertdialog" aria-modal="true">
+        <div className="confirm-header">
+          <span className="confirm-title">请确认</span>
+          <button className="drawer-close" onClick={() => finish(false)} title="关闭">
+            <IconClose size={13} />
+          </button>
+        </div>
+        <div className="confirm-body">
+          <p className="confirm-message">{message}</p>
+          {detail && <p className="confirm-detail">{detail}</p>}
+        </div>
+        <div className="confirm-footer">
+          <button className="tool-btn" onClick={() => finish(false)}>
+            取消
+          </button>
+          <button className="tool-btn primary" onClick={() => finish(true)} autoFocus>
+            确定
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,105 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { create } from "zustand";
+import { IconCopy, IconEdit, IconPaste, IconPlus, IconTrash } from "./Icons";
+
+export interface ContextMenuItem {
+  id: string;
+  label: string;
+  icon?: React.ReactNode;
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}
+
+interface MenuState {
+  open: boolean;
+  x: number;
+  y: number;
+  items: ContextMenuItem[];
+  show: (x: number, y: number, items: ContextMenuItem[]) => void;
+  hide: () => void;
+}
+
+const useContextMenu = create<MenuState>((set) => ({
+  open: false,
+  x: 0,
+  y: 0,
+  items: [],
+  show: (x, y, items) => set({ open: true, x, y, items }),
+  hide: () => set({ open: false, items: [] }),
+}));
+
+/** 打开一个自定义右键菜单。 */
+export const openContextMenu = (x: number, y: number, items: ContextMenuItem[]) =>
+  useContextMenu.getState().show(x, y, items);
+
+export function ContextMenuHost() {
+  const { open, x, y, items } = useContextMenu();
+  const hide = useContextMenu((s) => s.hide);
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x, y });
+
+  useLayoutEffect(() => {
+    if (!open || !ref.current) return;
+    const rect = ref.current.getBoundingClientRect();
+    const pad = 6;
+    setPos({
+      x: Math.min(x, window.innerWidth - rect.width - pad),
+      y: Math.min(y, window.innerHeight - rect.height - pad),
+    });
+  }, [open, x, y, items]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => hide();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") hide();
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("blur", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", close);
+    };
+  }, [open, hide]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      ref={ref}
+      className="context-menu"
+      style={{ left: pos.x, top: pos.y }}
+      onMouseDown={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {items.map((item) => (
+        <button
+          key={item.id}
+          className={`context-menu-item${item.danger ? " danger" : ""}`}
+          disabled={item.disabled}
+          onClick={() => {
+            hide();
+            item.onSelect();
+          }}
+        >
+          <span className="context-menu-icon">{item.icon}</span>
+          <span className="context-menu-label">{item.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 常用图标打包，供调用方简化书写。 */
+export const CONTEXT_ICONS = {
+  edit: <IconEdit size={12} />,
+  copy: <IconCopy size={12} />,
+  paste: <IconPaste size={12} />,
+  delete: <IconTrash size={12} />,
+  add: <IconPlus size={12} />,
+};
