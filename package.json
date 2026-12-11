@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "bundle": "tauri build",
     "icon": "node scripts/gen-icon.mjs && tauri icon src-tauri/icon-source.png"
   },
   "dependencies": {
