@@ -91,42 +91,41 @@ export const ShortcutTile = memo(function ShortcutTile({
   );
 
   return (
-    <>
-      <div
-        className={[
-          "shortcut",
-          accentClass,
-          editing ? "editing" : "",
-          dragging ? "dragging" : "",
-        ]
-          .filter(Boolean)
-          .join(" ") + dropClass}
-        role="button"
-        tabIndex={0}
-        title={
-          editing
-            ? `编辑：${button.label}`
-            : `${button.label}\n${button.target || "未配置目标"}`
-        }
-        draggable={editing && sortable}
-        onClick={() => onLaunch(groupId, button)}
-        onContextMenu={(e) => {
+    <div
+      className={[
+        "shortcut",
+        accentClass,
+        editing ? "editing" : "",
+        dragging ? "dragging" : "",
+      ]
+        .filter(Boolean)
+        .join(" ") + dropClass}
+      role="button"
+      tabIndex={0}
+      title={
+        editing
+          ? `编辑：${button.label}`
+          : `${button.label}\n${button.target || "未配置目标"}`
+      }
+      draggable={editing && sortable}
+      onClick={() => (editing ? onEdit(groupId, button) : onLaunch(groupId, button))}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openContextMenu(e.clientX, e.clientY, menuItems);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          openContextMenu(e.clientX, e.clientY, menuItems);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onLaunch(groupId, button);
-          }
-        }}
-        onDragStart={(e) => onDragStart(e, { groupId, buttonId: button.id, index })}
-        onDragOver={(e) => onDragOver(e, groupId, index)}
-        onDragEnd={onDragEnd}
-      >
-        <span className="shortcut-label">{button.label}</span>
-      </div>
-    </>
+          if (editing) onEdit(groupId, button);
+          else onLaunch(groupId, button);
+        }
+      }}
+      onDragStart={(e) => onDragStart(e, { groupId, buttonId: button.id, index })}
+      onDragOver={(e) => onDragOver(e, groupId, index)}
+      onDragEnd={onDragEnd}
+    >
+      <span className="shortcut-label">{button.label}</span>
+    </div>
   );
 });
 

@@ -107,12 +107,6 @@ export const IconCopy = ({ size = 15, className }: IconProps) => (
   </svg>
 );
 
-export const IconPlay = ({ size = 15, className }: IconProps) => (
-  <svg {...base(size)} className={className}>
-    <path d="M7 4.5v15l12-7.5z" />
-  </svg>
-);
-
 export const IconPaste = ({ size = 15, className }: IconProps) => (
   <svg {...base(size)} className={className}>
     <rect x="8" y="3" width="8" height="4" rx="1" />
@@ -131,13 +125,6 @@ export const IconDownload = ({ size = 16, className }: IconProps) => (
   <svg {...base(size)} className={className}>
     <path d="M12 4v12M7 11l5 5 5-5" />
     <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-  </svg>
-);
-
-export const IconRefresh = ({ size = 15, className }: IconProps) => (
-  <svg {...base(size)} className={className}>
-    <path d="M20 11a8 8 0 1 0-2.3 5.7" />
-    <path d="M20 4v7h-7" />
   </svg>
 );
 

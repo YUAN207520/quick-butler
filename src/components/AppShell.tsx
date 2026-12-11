@@ -208,7 +208,7 @@ export function AppShell({
           mode="edit"
           groupId={editingGroupId}
           button={editingButton}
-onClose={closeEditor}
+          onClose={closeEditor}
           onNotify={onNotify}
         />
       )}

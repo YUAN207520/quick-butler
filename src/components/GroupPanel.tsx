@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import type { ShortcutButton, ShortcutGroup } from "../types/config";
-import { GROUP_ROWS, groupCapacity, isPlaceholder, realButtonCount } from "../types/config";
+import { groupCapacity, isPlaceholder, realButtonCount } from "../types/config";
 import { ShortcutTile, BlankTile } from "./ShortcutTile";
 import { CONTEXT_ICONS, openContextMenu } from "./ContextMenu";
 import { useButtonDrag } from "../hooks/useButtonDrag";
@@ -55,7 +55,15 @@ export const GroupPanel = memo(function GroupPanel({
   const handleMove = useCallback(
     (from: { groupId: string; buttonId: string; index: number }, to: { groupId: string; index: number }) => {
       const ok = moveButton(from.groupId, from.buttonId, to.groupId, to.index);
-      if (!ok) onNotify("error", `「${group.title}」已满（${capacity} 个），无法移入`);
+      if (!ok) {
+        // 移动失败只可能是目标分组已满，提示应指向目标分组而非当前面板
+        const targetGroup = useConfigStore
+          .getState()
+          .config.groups.find((g) => g.id === to.groupId);
+        const title = targetGroup?.title ?? group.title;
+        const cap = targetGroup ? groupCapacity(targetGroup) : capacity;
+        onNotify("error", `「${title}」已满（${cap} 个），无法移入`);
+      }
     },
     [moveButton, onNotify, group.title, capacity],
   );
@@ -265,6 +273,3 @@ export const GroupPanel = memo(function GroupPanel({
 </section>
   );
 });
-
-/** 供外部显示的容量常量 */
-export { GROUP_ROWS };

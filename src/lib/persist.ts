@@ -1,8 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
-import { appConfigSchema, CONFIG_VERSION, type AppConfig } from "../types/config";
+import { appConfigSchema, CONFIG_VERSION, groupCapacity, type AppConfig } from "../types/config";
 import { createDefaultConfig } from "./defaults";
 
 const CACHE_KEY = "quick-butler:config-cache";
+const DEFAULT_DESIGNER = "Zheng Zhongping";
+
+/** 带写入时间戳的缓存写入；savedAt 用于启动时判断磁盘与热备份哪份更新。 */
+function writeCacheRaw(config: AppConfig): void {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(config));
+  } catch {
+    // 缓存失败不影响主流程
+  }
+}
 
 /**
  * 同步读取上一次保存的配置缓存（localStorage）。
@@ -19,41 +29,56 @@ export function readConfigCache(): AppConfig | null {
   }
 }
 
-/** 把配置写入本地缓存；下次启动首帧直接使用。 */
+/** 把配置写入本地缓存（热备份，每次变更立即调用）。 */
 export function writeConfigCache(config: AppConfig): void {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ ...config, version: CONFIG_VERSION }));
-  } catch {
-    // 缓存失败不影响主流程
-  }
+  writeCacheRaw({ ...config, version: CONFIG_VERSION, savedAt: Date.now() });
 }
 
-/** 读取用户配置；文件不存在或损坏时回退到内置默认配置。 */
+/**
+ * 读取用户配置。优先级：磁盘文件与 localStorage 热备份中较新的一份。
+ * 热备份能覆盖「在 400ms 防抖窗口内退出进程」导致磁盘尚未更新的情况。
+ */
 export async function loadConfig(): Promise<AppConfig> {
+  const cached = readConfigCache();
+  let disk: AppConfig | null = null;
   try {
     const raw = await invoke<string | null>("load_config");
-    if (!raw) return createDefaultConfig();
-    const parsed = appConfigSchema.safeParse(JSON.parse(raw));
-    if (parsed.success) {
-      const config = parsed.data;
-      // 兼容旧版本的默认署名，自动迁移
-      if (config.designer === "PTV1") config.designer = "Zheng Zhongping";
-      writeConfigCache(config);
-      return config;
+    if (raw) {
+      const parsed = appConfigSchema.safeParse(JSON.parse(raw));
+      if (parsed.success) disk = parsed.data;
+      else console.warn("配置校验失败，已忽略磁盘配置", parsed.error);
     }
-    console.warn("配置校验失败，已回退到默认配置", parsed.error);
-    return createDefaultConfig();
   } catch (e) {
-    console.warn("读取配置失败，已回退到默认配置", e);
-    return createDefaultConfig();
+    console.warn("读取配置失败，尝试使用本地缓存", e);
   }
+
+  let config: AppConfig;
+  if (disk && cached) {
+    const cachedNewer = (cached.savedAt ?? 0) > (disk.savedAt ?? 0);
+    config = cachedNewer ? cached : disk;
+    if (cachedNewer) {
+      // 热备份更新（上次可能在防抖窗口内退出）：回写磁盘让两份收敛
+      try {
+        await saveConfig(config);
+      } catch (e) {
+        console.warn("恢复热备份到磁盘失败", e);
+      }
+    }
+  } else {
+    config = disk ?? cached ?? createDefaultConfig();
+  }
+
+  // 兼容旧版本的默认署名，自动迁移
+  if (config.designer === "PTV1") config = { ...config, designer: DEFAULT_DESIGNER };
+  writeConfigCache(config);
+  return config;
 }
 
-/** 原子保存配置。 */
+/** 原子保存配置（磁盘 + 热备份同步更新）。 */
 export async function saveConfig(config: AppConfig): Promise<void> {
-  const payload = JSON.stringify({ ...config, version: CONFIG_VERSION }, null, 2);
-  await invoke("save_config", { content: payload });
-  writeConfigCache(config);
+  const stamped: AppConfig = { ...config, version: CONFIG_VERSION, savedAt: Date.now() };
+  await invoke("save_config", { content: JSON.stringify(stamped, null, 2) });
+  writeCacheRaw(stamped);
 }
 
 /** 导出配置到用户选择的位置。 */
@@ -68,6 +93,43 @@ export async function exportConfigTo(config: AppConfig): Promise<string | null> 
   const payload = JSON.stringify({ ...config, version: CONFIG_VERSION }, null, 2);
   await invoke("write_text_to", { path: target, content: payload });
   return target;
+}
+
+let importSeq = 0;
+const makeImportId = (prefix: string) =>
+  `${prefix}_${Date.now().toString(36)}_${(importSeq++).toString(36)}_${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+
+/**
+ * 归一化外部导入的配置：
+ * - 按钮数量截断到分组容量（导入文件可能超出网格容量）
+ * - 分组 id / 按钮 id 去重（重复 id 会导致 React key 冲突与操作错位）
+ * - 丢弃文件里的 savedAt，由保存流程重新打时间戳
+ */
+function normalizeImported(config: AppConfig): AppConfig {
+  const groupIds = new Set<string>();
+  const buttonIds = new Set<string>();
+  const groups = config.groups.map((group) => {
+    let gid = group.id;
+    if (groupIds.has(gid)) gid = makeImportId("group");
+    groupIds.add(gid);
+
+    const buttons = group.buttons
+      .slice(0, groupCapacity(group))
+      .map((button) => {
+        if (!buttonIds.has(button.id)) {
+          buttonIds.add(button.id);
+          return button;
+        }
+        const bid = makeImportId("btn");
+        buttonIds.add(bid);
+        return { ...button, id: bid };
+      });
+
+    return { ...group, id: gid, buttons };
+  });
+  return { ...config, groups, savedAt: undefined };
 }
 
 /** 从文件导入配置。 */
@@ -85,5 +147,5 @@ export async function importConfigFrom(): Promise<AppConfig | null> {
   if (!parsed.success) {
     throw new Error(`配置格式不正确：${parsed.error.issues[0]?.message ?? "未知错误"}`);
   }
-  return parsed.data;
+  return normalizeImported(parsed.data);
 }

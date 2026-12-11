@@ -27,6 +27,9 @@ export function confirmDialog(message: string, detail?: string): Promise<boolean
   });
 }
 
+/** 是否有确认框正在显示（供全局 Escape 处理避让） */
+export const isConfirmOpen = () => useConfirmStore.getState().open;
+
 export function ConfirmDialog() {
   const open = useConfirmStore((s) => s.open);
   const message = useConfirmStore((s) => s.message);

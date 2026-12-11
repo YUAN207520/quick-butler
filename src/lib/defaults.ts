@@ -1,7 +1,7 @@
-import type { AppConfig, ShortcutButton, ShortcutGroup, TargetKind } from "../types/config";
+import type { AppConfig, ShortcutButton, TargetKind } from "../types/config";
 
 let seq = 0;
-export const newId = (prefix = "b") =>
+const newId = (prefix = "b") =>
   `${prefix}_${Date.now().toString(36)}_${(seq++).toString(36)}`;
 
 const b = (label: string, kind: TargetKind, target: string): ShortcutButton => ({
@@ -126,13 +126,5 @@ export const createDefaultConfig = (): AppConfig => ({
         b("超级 AI", "url", "https://chat.deepseek.com/"),
       ],
     },
-  ],
+],
 });
-
-export const groupTitleById = (config: AppConfig, groupId: string): string =>
-  config.groups.find((g) => g.id === groupId)?.title ?? "";
-
-export const groupById = (
-  config: AppConfig,
-  groupId: string,
-): ShortcutGroup | undefined => config.groups.find((g) => g.id === groupId);

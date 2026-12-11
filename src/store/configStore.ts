@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type { Accent, AppConfig, ShortcutButton, ShortcutGroup, TargetKind } from "../types/config";
+import type { AppConfig, ShortcutButton } from "../types/config";
 import {
   createPlaceholder,
   groupCapacity,
@@ -73,6 +73,10 @@ interface ConfigState {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** 所有磁盘写入串行执行，避免并发 save_config 互相覆盖 */
+let saveChain: Promise<void> = Promise.resolve();
+/** 链上是否还有一次待写（多次变更合并成一次落盘） */
+let pendingSave = false;
 /** 单调递增序号，保证同一毫秒内生成的 id 也不碰撞 */
 let idSeq = 0;
 
@@ -97,16 +101,37 @@ export const useConfigStore = create<ConfigState>()(
       writeConfigCache(get().config);
       setSaveState("dirty");
       if (saveTimer) clearTimeout(saveTimer);
-      saveTimer = setTimeout(async () => {
+      saveTimer = setTimeout(() => {
+        saveTimer = null;
+        void runSave();
+      }, 400);
+    };
+
+    /**
+     * 执行一次磁盘保存。所有写入串在一条 Promise 链上，
+     * 避免两次 invoke 并发写同一文件导致互相覆盖。
+     */
+    const runSave = (): Promise<void> => {
+      pendingSave = true;
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      saveChain = saveChain.then(async () => {
+        // 链上多次请求合并为一次：只写最新配置
+        if (!pendingSave) return;
+        pendingSave = false;
         setSaveState("saving");
         try {
           await saveConfig(get().config);
-          setSaveState("saved");
+          // 写入期间若又有新改动（pendingSave 被置位或已重排防抖），保持「未保存」
+          setSaveState(pendingSave || saveTimer !== null ? "dirty" : "saved");
         } catch (e) {
           console.error("保存失败", e);
           setSaveState("error");
         }
-      }, 400);
+      });
+      return saveChain;
     };
 
     /** 立即保存待写入的改动（窗口关闭前调用）。 */
@@ -115,14 +140,12 @@ export const useConfigStore = create<ConfigState>()(
         clearTimeout(saveTimer);
         saveTimer = null;
       }
-      if (get().saveState === "dirty" || get().saveState === "error") {
-        try {
-          await saveConfig(get().config);
-          setSaveState("saved");
-        } catch (e) {
-          console.error("关闭前保存失败", e);
-          setSaveState("error");
-        }
+      const state = get().saveState;
+      if (state === "dirty" || state === "error") {
+        await runSave();
+      } else {
+        // 没有待写改动，也要等正在进行的写入结束，避免关闭时截断
+        await saveChain;
       }
     };
 
@@ -289,10 +312,7 @@ export const useConfigStore = create<ConfigState>()(
         scheduleSave();
       },
 
-      flushPendingSave,
+flushPendingSave,
     };
   }),
 );
-
-/** 供编辑器使用的类型便捷别名 */
-export type { Accent, ShortcutButton, ShortcutGroup, TargetKind };

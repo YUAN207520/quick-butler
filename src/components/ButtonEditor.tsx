@@ -7,7 +7,7 @@ import {
   type TargetKind,
 } from "../types/config";
 import { KIND_ICON, IconClose, IconPlus, IconTrash } from "./Icons";
-import { confirmDialog } from "./ConfirmDialog";
+import { confirmDialog, isConfirmOpen } from "./ConfirmDialog";
 import { probeTarget, launchTarget } from "../lib/ipc";
 import { useConfigStore } from "../store/configStore";
 
@@ -164,6 +164,19 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     const ok = await confirmDialog("放弃未保存的修改？", "关闭后当前填写的内容将丢失。");
     if (ok) onClose();
   }, [dirty, onClose]);
+
+  // Escape 关闭抽屉：必须走 requestClose 保留二次确认。
+  // 确认框自己会处理 Escape，此时不再抢事件，否则会连抽屉一起关掉。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (isConfirmOpen()) return;
+      e.stopPropagation();
+      void requestClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [requestClose]);
 
   return (
     <>

@@ -85,6 +85,9 @@ export const appConfigSchema = z.object({
   version: z.literal(1),
   designer: z.string().max(60).default("Zheng Zhongping"),
   groups: z.array(groupSchema),
+  /** 最后一次写入时间戳（毫秒）。用于在磁盘文件与 localStorage 热备份之间选择较新者；
+   *  可选字段，兼容旧版本数据。 */
+  savedAt: z.number().int().nonnegative().optional(),
 });
 export type AppConfig = z.infer<typeof appConfigSchema>;
 

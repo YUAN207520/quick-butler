@@ -140,7 +140,12 @@ fn open_file(app: &AppHandle<impl Runtime>, path: &Path) -> LaunchResult {
 /// 启动目标。异步执行：路径检查与进程创建在慢盘上可能阻塞。
 #[tauri::command]
 async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> LaunchResult {
-    let target = expand(&req.target);
+    // URL 不做 %VAR% 展开（百分号编码可能被误当成变量），其余类型统一展开占位符
+    let target = if req.kind == TargetKind::Url {
+        req.target.trim().to_string()
+    } else {
+        expand(&req.target)
+    };
     if target.is_empty() {
         return err("目标为空");
     }
@@ -170,6 +175,14 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
                 Ok(p) => p,
                 Err(e) => return err(e),
             };
+            // 只有可执行文件能直接 spawn；.msc/.bat/.lnk/.cpl 等交给系统默认关联程序
+            let ext = path
+                .extension()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            if ext != "exe" && ext != "com" {
+                return open_file(&app, &path);
+            }
             let mut cmd = Command::new(&path);
             if !req.args.is_empty() {
                 cmd.args(&req.args);
@@ -192,8 +205,12 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
 /// 异步执行：路径存在性检查在网络盘上可能阻塞，避免卡住 UI。
 #[tauri::command]
 async fn probe_target(req: LaunchRequest) -> LaunchResult {
-    // 与 open_target 保持一致：先展开 ~、%VAR% 等占位符，否则校验结果与实际启动不符
-    let target = expand(&req.target);
+    // 与 open_target 保持一致：URL 不展开占位符，路径类先展开 ~、%VAR%
+    let target = if req.kind == TargetKind::Url {
+        req.target.trim().to_string()
+    } else {
+        expand(&req.target)
+    };
     match req.kind {
         TargetKind::Url => {
             if is_url(&target) {
@@ -617,9 +634,40 @@ mod tests {
         assert_eq!(expand("C:\\a%b"), "C:\\a%b");
     }
 
-    #[test]
+#[test]
     fn expand_keeps_unknown_variable_text() {
         // 不存在的变量保留原文，避免路径中段被静默清空
         assert_eq!(expand("%THIS_VAR_SHOULD_NOT_EXIST_12345%\\x"), "%THIS_VAR_SHOULD_NOT_EXIST_12345%\\x");
+    }
+
+    #[test]
+    fn url_target_does_not_expand_percent() {
+        // URL 里的百分号编码不能被当作环境变量展开
+        let res = tauri::async_runtime::block_on(probe_target(LaunchRequest {
+            kind: TargetKind::Url,
+            target: "https://example.com/a%20b".into(),
+            args: vec![],
+            work_dir: None,
+        }));
+        assert!(res.ok);
+    }
+
+    #[test]
+    fn non_exe_app_extension_detection() {
+        // 记录扩展名判定逻辑：只有 exe/com 直接 spawn
+        for name in ["a.exe", "a.com"] {
+            let ext = std::path::Path::new(name)
+                .extension()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            assert!(ext == "exe" || ext == "com", "{name} 应直接启动");
+        }
+        for name in ["a.msc", "a.bat", "a.lnk", "a.cpl"] {
+            let ext = std::path::Path::new(name)
+                .extension()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            assert!(ext != "exe" && ext != "com", "{name} 应交由系统关联程序");
+        }
     }
 }

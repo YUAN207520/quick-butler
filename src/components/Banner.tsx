@@ -1,13 +1,14 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { useConfigStore } from "../store/configStore";
 
+const DEFAULT_DESIGNER = "Zheng Zhongping";
+
 /** 顶部「超级快捷键合集」横幅 + 设计者署名。 */
 export const Banner = memo(function Banner() {
   const designer = useConfigStore((s) => s.config.designer);
   const renameDesigner = useConfigStore((s) => s.renameDesigner);
   const [draft, setDraft] = useState(designer);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** 当前草稿是否由本组件正在编辑；用于区分外部变更，避免打断输入 */
+  /** 输入框是否处于聚焦编辑中；用于区分外部变更，避免打断输入 */
   const editingRef = useRef(false);
 
   // 只在外部变更（如导入配置）时同步草稿；本组件触发的保存不回灌
@@ -16,27 +17,16 @@ export const Banner = memo(function Banner() {
     setDraft(designer);
   }, [designer]);
 
-  // 输入即防抖保存，避免输入后直接关窗（不触发 blur）导致署名丢失
+  // 输入即写入 store：写盘节流交给 store 的保存防抖，
+  // 这样即使输入后立刻关窗（不触发 blur / 防抖未到期）签名也不会丢。
   const handleChange = (value: string) => {
     setDraft(value);
-    editingRef.current = true;
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      const next = value.trim() || "Zheng Zhongping";
-      if (next !== useConfigStore.getState().config.designer) {
-        renameDesigner(next);
-      }
-      editingRef.current = false;
-    }, 500);
+    const next = value.trim();
+    // 仅在内容真的变化时写 store，避免纯空格输入触发无谓写盘
+    if (next && next !== useConfigStore.getState().config.designer) {
+      renameDesigner(value);
+    }
   };
-
-  // 卸载时清理计时器
-  useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    },
-    [],
-  );
 
   return (
     <div className="banner">
@@ -51,11 +41,14 @@ export const Banner = memo(function Banner() {
           className="designer-name"
           value={draft}
           spellCheck={false}
+          onFocus={() => {
+            editingRef.current = true;
+          }}
           onChange={(e) => handleChange(e.target.value)}
           onBlur={() => {
             editingRef.current = false;
-            if (timerRef.current) clearTimeout(timerRef.current);
-            const next = draft.trim() || "Zheng Zhongping";
+            // 清空时回退默认署名，避免界面上出现空署名
+            const next = draft.trim() || DEFAULT_DESIGNER;
             setDraft(next);
             if (next !== designer) renameDesigner(next);
           }}
@@ -66,5 +59,5 @@ export const Banner = memo(function Banner() {
         />
       </div>
     </div>
-);
+  );
 });
