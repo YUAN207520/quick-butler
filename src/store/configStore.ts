@@ -117,20 +117,20 @@ export const useConfigStore = create<ConfigState>()(
         clearTimeout(saveTimer);
         saveTimer = null;
       }
-      saveChain = saveChain.then(async () => {
-        // 链上多次请求合并为一次：只写最新配置
-        if (!pendingSave) return;
-        pendingSave = false;
-        setSaveState("saving");
-        try {
+      saveChain = saveChain
+        .then(async () => {
+          // 链上多次请求合并为一次：只写最新配置
+          if (!pendingSave) return;
+          pendingSave = false;
+          setSaveState("saving");
           await saveConfig(get().config);
           // 写入期间若又有新改动（pendingSave 被置位或已重排防抖），保持「未保存」
           setSaveState(pendingSave || saveTimer !== null ? "dirty" : "saved");
-        } catch (e) {
+        })
+        .catch((e) => {
           console.error("保存失败", e);
           setSaveState("error");
-        }
-      });
+        });
       return saveChain;
     };
 

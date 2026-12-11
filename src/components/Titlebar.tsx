@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useConfigStore } from "../store/configStore";
+import { confirmDialog } from "./ConfirmDialog";
 import {
   IconClose,
   IconMinus,
@@ -29,12 +30,22 @@ export function Titlebar() {
 
   const onMinimize = () => void win.minimize();
   const onToggleMaximize = () => void win.toggleMaximize();
-  // 关闭前先把待写入的配置落盘，避免防抖窗口内关闭丢数据（失败也照常关闭）
+  // 关闭前先把待写入的配置落盘，避免防抖窗口内关闭丢数据。
+  // 落盘失败时明确告知用户，避免以为已保存而关窗丢数据。
   const onClose = useCallback(async () => {
+    let failed = false;
     try {
       await useConfigStore.getState().flushPendingSave();
+      failed = useConfigStore.getState().saveState === "error";
     } catch {
-      // 忽略保存错误，不阻塞关闭
+      failed = true;
+    }
+    if (failed) {
+      const proceed = await confirmDialog(
+        "配置尚未保存成功",
+        "关闭后本次修改可能丢失。是否仍要关闭？",
+      );
+      if (!proceed) return;
     }
     void win.close();
   }, [win]);

@@ -58,7 +58,7 @@ npm run tauri build
 
 产物位置：
 
-- 可执行文件：`src-tauri/target/release/快捷管家.exe`
+- 可执行文件：`src-tauri/target/release/quick-butler.exe`
 - NSIS 安装包：`src-tauri/target/release/bundle/nsis/快捷管家_0.1.0_x64-setup.exe`
 
 > 构建产物与源码同在仓库内，`src-tauri/target/` 已被 `.gitignore` 忽略。

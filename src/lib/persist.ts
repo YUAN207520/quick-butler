@@ -5,6 +5,14 @@ import { createDefaultConfig } from "./defaults";
 const CACHE_KEY = "quick-butler:config-cache";
 const DEFAULT_DESIGNER = "Zheng Zhongping";
 
+/** 单调递增时间戳：同一毫秒内的多次写入也能区分先后，避免「较新者」判断出错。 */
+let lastStamp = 0;
+function nextStamp(): number {
+  const now = Date.now();
+  lastStamp = now > lastStamp ? now : lastStamp + 1;
+  return lastStamp;
+}
+
 /** 带写入时间戳的缓存写入；savedAt 用于启动时判断磁盘与热备份哪份更新。 */
 function writeCacheRaw(config: AppConfig): void {
   try {
@@ -31,7 +39,7 @@ export function readConfigCache(): AppConfig | null {
 
 /** 把配置写入本地缓存（热备份，每次变更立即调用）。 */
 export function writeConfigCache(config: AppConfig): void {
-  writeCacheRaw({ ...config, version: CONFIG_VERSION, savedAt: Date.now() });
+  writeCacheRaw({ ...config, version: CONFIG_VERSION, savedAt: nextStamp() });
 }
 
 /**
@@ -74,9 +82,9 @@ export async function loadConfig(): Promise<AppConfig> {
   return config;
 }
 
-/** 原子保存配置（磁盘 + 热备份同步更新）。 */
+/** 原子保存配置（磁盘 + 热备份同步更新，两处共用同一时间戳）。 */
 export async function saveConfig(config: AppConfig): Promise<void> {
-  const stamped: AppConfig = { ...config, version: CONFIG_VERSION, savedAt: Date.now() };
+  const stamped: AppConfig = { ...config, version: CONFIG_VERSION, savedAt: nextStamp() };
   await invoke("save_config", { content: JSON.stringify(stamped, null, 2) });
   writeCacheRaw(stamped);
 }

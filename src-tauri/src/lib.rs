@@ -183,19 +183,28 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
             if ext != "exe" && ext != "com" {
                 return open_file(&app, &path);
             }
-            let mut cmd = Command::new(&path);
-            if !req.args.is_empty() {
-                cmd.args(&req.args);
-            }
-            if let Some(dir) = req.work_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                let wd = Path::new(dir);
-                if wd.is_dir() {
-                    cmd.current_dir(wd);
+            // 进程创建与工作目录检查放到阻塞线程池，避免网络盘上阻塞异步执行器
+            let args = req.args.clone();
+            let work_dir = req.work_dir.clone();
+            let spawn_path = path.clone();
+            let result = tauri::async_runtime::spawn_blocking(move || {
+                let mut cmd = Command::new(&spawn_path);
+                if !args.is_empty() {
+                    cmd.args(&args);
                 }
-            }
-            match cmd.spawn() {
-                Ok(child) => ok(format!("已启动 {} (PID {})", path.display(), child.id())),
-                Err(e) => err(format!("启动应用失败：{e}")),
+                if let Some(dir) = work_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    let wd = Path::new(dir);
+                    if wd.is_dir() {
+                        cmd.current_dir(wd);
+                    }
+                }
+                cmd.spawn()
+            })
+            .await;
+            match result {
+                Ok(Ok(child)) => ok(format!("已启动 {} (PID {})", path.display(), child.id())),
+                Ok(Err(e)) => err(format!("启动应用失败：{e}")),
+                Err(e) => err(format!("启动任务异常：{e}")),
             }
         }
     }
@@ -219,21 +228,33 @@ async fn probe_target(req: LaunchRequest) -> LaunchResult {
                 err("需要以 http:// 或 https:// 等开头")
             }
         }
-        TargetKind::Dir => match require_existing(&target) {
-            Ok(p) if p.is_dir() => ok("目录存在"),
-            Ok(_) => err("该路径不是目录"),
-            Err(e) => err(e),
-        },
-        TargetKind::File => match require_existing(&target) {
-            Ok(p) if p.is_file() => ok("文件存在"),
-            Ok(_) => err("该路径不是文件"),
-            Err(e) => err(e),
-        },
-        TargetKind::App => match require_existing(&target) {
-            Ok(p) if p.is_file() => ok("程序存在"),
-            Ok(_) => err("该路径不是文件"),
-            Err(e) => err(e),
-        },
+        TargetKind::Dir | TargetKind::File | TargetKind::App => {
+            // 存在性检查可能命中网络盘，放到阻塞线程池避免拖慢异步执行器
+            let kind = req.kind;
+            let result = tauri::async_runtime::spawn_blocking(move || match kind {
+                TargetKind::Dir => match require_existing(&target) {
+                    Ok(p) if p.is_dir() => ok("目录存在"),
+                    Ok(_) => err("该路径不是目录"),
+                    Err(e) => err(e),
+                },
+                TargetKind::File => match require_existing(&target) {
+                    Ok(p) if p.is_file() => ok("文件存在"),
+                    Ok(_) => err("该路径不是文件"),
+                    Err(e) => err(e),
+                },
+                TargetKind::App => match require_existing(&target) {
+                    Ok(p) if p.is_file() => ok("程序存在"),
+                    Ok(_) => err("该路径不是文件"),
+                    Err(e) => err(e),
+                },
+                TargetKind::Url => unreachable!(),
+            })
+            .await;
+            match result {
+                Ok(res) => res,
+                Err(e) => err(format!("校验任务异常：{e}")),
+            }
+        }
     }
 }
 
@@ -251,38 +272,87 @@ fn config_file(app: &AppHandle<impl Runtime>) -> Result<PathBuf, String> {
 #[tauri::command]
 async fn load_config<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
     let path = config_file(&app)?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    fs::read_to_string(&path)
-        .map(Some)
-        .map_err(|e| format!("读取配置失败：{e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        if !path.exists() {
+            return Ok(None);
+        }
+        fs::read_to_string(&path)
+            .map(Some)
+            .map_err(|e| format!("读取配置失败：{e}"))
+    })
+    .await
+    .map_err(|e| format!("读取任务异常：{e}"))?
 }
 
 /// 原子写入配置：先写临时文件再替换，避免写到一半损坏。
 #[tauri::command]
 async fn save_config<R: Runtime>(app: AppHandle<R>, content: String) -> Result<(), String> {
     let path = config_file(&app)?;
-    let tmp = path.with_extension("json.tmp");
-    {
-        let mut f = fs::File::create(&tmp).map_err(|e| format!("创建临时文件失败：{e}"))?;
-        f.write_all(content.as_bytes())
-            .map_err(|e| format!("写入配置失败：{e}"))?;
-        f.sync_all().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let tmp = path.with_extension("json.tmp");
+        {
+            let mut f = fs::File::create(&tmp).map_err(|e| format!("创建临时文件失败：{e}"))?;
+            f.write_all(content.as_bytes())
+                .map_err(|e| format!("写入配置失败：{e}"))?;
+            f.sync_all().ok();
+        }
+        fs::rename(&tmp, &path).map_err(|e| format!("替换配置文件失败：{e}"))
+    })
+    .await
+    .map_err(|e| format!("保存任务异常：{e}"))?
+}
+
+/// 校验导入/导出路径：仅允许 JSON 文件，拒绝明显敏感的系统目录。
+/// 这两个命令只服务于配置导入导出，不应成为任意文件读写的通用通道。
+fn validated_config_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("路径为空".to_string());
     }
-    fs::rename(&tmp, &path).map_err(|e| format!("替换配置文件失败：{e}"))
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err("需要使用绝对路径".to_string());
+    }
+    let ext = path
+        .extension()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "json" {
+        return Err("仅允许 JSON 配置文件".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase().replace('/', "\\");
+    const DENIED: [&str; 4] = [
+        "\\windows\\system32",
+        "\\windows\\syswow64",
+        "\\windows\\winsxs",
+        "\\$recycle.bin",
+    ];
+    if DENIED.iter().any(|p| lower.contains(p)) {
+        return Err("不允许写入系统目录".to_string());
+    }
+    Ok(path)
 }
 
 /// 把配置文本写到任意路径（导出用）。
 #[tauri::command]
 async fn write_text_to(path: String, content: String) -> Result<(), String> {
-    fs::write(&path, content.as_bytes()).map_err(|e| format!("写入文件失败：{e}"))
+    let target = validated_config_path(&path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::write(&target, content.as_bytes()).map_err(|e| format!("写入文件失败：{e}"))
+    })
+    .await
+    .map_err(|e| format!("写入任务异常：{e}"))?
 }
 
 /// 从任意路径读取配置文本（导入用）。
 #[tauri::command]
 async fn read_text_from(path: String) -> Result<String, String> {
-    fs::read_to_string(&path).map_err(|e| format!("读取文件失败：{e}"))
+    let target = validated_config_path(&path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::read_to_string(&target).map_err(|e| format!("读取文件失败：{e}"))
+    })
+    .await
+    .map_err(|e| format!("读取任务异常：{e}"))?
 }
 
 const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -407,6 +477,15 @@ fn capture_window_state(win: &tauri::WebviewWindow<impl Runtime>) -> Option<Wind
 
 pub fn run() {
     tauri::Builder::default()
+        // 单实例必须最先注册：第二个进程启动时会把已有窗口带到前台后立刻退出，
+        // 避免多个进程同时写 shortcuts.json 互相覆盖。
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -652,7 +731,7 @@ mod tests {
         assert!(res.ok);
     }
 
-    #[test]
+#[test]
     fn non_exe_app_extension_detection() {
         // 记录扩展名判定逻辑：只有 exe/com 直接 spawn
         for name in ["a.exe", "a.com"] {
@@ -669,5 +748,26 @@ mod tests {
                 .unwrap_or_default();
             assert!(ext != "exe" && ext != "com", "{name} 应交由系统关联程序");
         }
+    }
+
+    #[test]
+    fn validated_path_accepts_json() {
+        assert!(validated_config_path("D:\\backup\\quick-butler.json").is_ok());
+        assert!(validated_config_path("C:\\Users\\x\\Desktop\\配置.JSON").is_ok());
+    }
+
+    #[test]
+    fn validated_path_rejects_non_json_and_relative() {
+        assert!(validated_config_path("D:\\x\\config.exe").is_err());
+        assert!(validated_config_path("D:\\x\\config").is_err());
+        assert!(validated_config_path("relative\\config.json").is_err());
+        assert!(validated_config_path("   ").is_err());
+    }
+
+    #[test]
+    fn validated_path_rejects_system_dirs() {
+        assert!(validated_config_path("C:\\Windows\\System32\\evil.json").is_err());
+        assert!(validated_config_path("C:/Windows/System32/evil.json").is_err());
+        assert!(validated_config_path("C:\\Windows\\SysWOW64\\x.json").is_err());
     }
 }
