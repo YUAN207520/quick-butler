@@ -110,6 +110,17 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     setProbe(null);
   };
 
+  // 启动参数与工作目录也参与校验请求，改动后旧结果同样失效
+  const touchArgs = (v: string) => {
+    setArgsText(v);
+    setProbe(null);
+  };
+
+  const touchWorkDir = (v: string) => {
+    setWorkDir(v);
+    setProbe(null);
+  };
+
   // 启动参数与工作目录只对 app 类型有意义；
   // 切换到其他类型时清空，避免旧数据残留到配置与导出文件里。
   // 超级按钮固定九彩配色，accent 不参与修改。
@@ -394,7 +405,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
                   value={argsText}
                   spellCheck={false}
                   placeholder={'--profile 默认 或用引号包裹空格："C:\\My Docs"'}
-                  onChange={(e) => setArgsText(e.target.value)}
+                  onChange={(e) => touchArgs(e.target.value)}
                 />
                 <span className="field-hint">空格分隔；参数含空格时用双引号包裹。</span>
               </label>
@@ -405,7 +416,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
                   value={workDir}
                   spellCheck={false}
                   placeholder="C:\\Projects"
-                  onChange={(e) => setWorkDir(e.target.value)}
+                  onChange={(e) => touchWorkDir(e.target.value)}
                 />
               </label>
             </>

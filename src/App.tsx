@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ShortcutButton } from "./types/config";
 import { AppShell, type NewButtonTarget } from "./components/AppShell";
 import { ToastStack, useToasts } from "./components/Toasts";
@@ -15,6 +15,8 @@ export default function App() {
   // 解构出稳定的回调引用；toasts 对象每次 toast 增删都会换新，直接依赖会让下游 memo 失效
   const { notify, success, error, info, items: toastItems } = useToasts();
   const [newButtonGroup, setNewButtonGroup] = useState<NewButtonTarget | null>(null);
+  // 正在启动中的按钮 id：提交后到返回前忽略重复点击（用 ref 避免触发重渲染）
+  const launchingRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     void init();
@@ -45,48 +47,56 @@ export default function App() {
 
   const handleLaunch = useCallback(
     async (_groupId: string, button: ShortcutButton) => {
-      // 超级按钮：逐个打开成员目标，任一失败都汇报，不因一个失败中断其余
-      if (button.kind === "multi") {
-        const valid = button.items.filter((it) => it.target.trim());
-        if (valid.length === 0) {
-          error(`「${button.label}」还没有配置任何目标，请进入编辑模式添加`);
+      // 启动网络盘上的程序可能耗时数秒，期间用户容易以为没反应而重复点击；
+      // 同一按钮在飞行中直接忽略后续点击，避免重复启动（对 .bat 之类有副作用的程序尤其重要）
+      if (launchingRef.current.has(button.id)) return;
+      launchingRef.current.add(button.id);
+      try {
+        // 超级按钮：逐个打开成员目标，任一失败都汇报，不因一个失败中断其余
+        if (button.kind === "multi") {
+          const valid = button.items.filter((it) => it.target.trim());
+          if (valid.length === 0) {
+            error(`「${button.label}」还没有配置任何目标，请进入编辑模式添加`);
+            return;
+          }
+          const results = await Promise.all(
+            valid.map((it) =>
+              launchTarget({
+                kind: it.kind,
+                target: it.target,
+                args: it.args,
+                workDir: it.workDir,
+              }),
+            ),
+          );
+          const failed = results.filter((r) => !r.ok);
+          // failed 非空时才取首条消息，避免索引可能为空
+          const firstError = failed[0]?.message ?? "未知错误";
+          if (failed.length === 0) {
+            success(`「${button.label}」已打开 ${valid.length} 个目标`);
+          } else if (failed.length === valid.length) {
+            error(`「${button.label}」全部打开失败：${firstError}`);
+          } else {
+            error(
+              `「${button.label}」${valid.length - failed.length} 个成功，${failed.length} 个失败：${firstError}`,
+            );
+          }
           return;
         }
-        const results = await Promise.all(
-          valid.map((it) =>
-            launchTarget({
-              kind: it.kind,
-              target: it.target,
-              args: it.args,
-              workDir: it.workDir,
-            }),
-          ),
-        );
-        const failed = results.filter((r) => !r.ok);
-        // failed 非空时才取首条消息，避免索引可能为空
-        const firstError = failed[0]?.message ?? "未知错误";
-        if (failed.length === 0) {
-          success(`「${button.label}」已打开 ${valid.length} 个目标`);
-        } else if (failed.length === valid.length) {
-          error(`「${button.label}」全部打开失败：${firstError}`);
-        } else {
-          error(
-            `「${button.label}」${valid.length - failed.length} 个成功，${failed.length} 个失败：${firstError}`,
-          );
+        if (!button.target.trim()) {
+          error(`「${button.label}」还没有配置目标，请进入编辑模式设置`);
+          return;
         }
-        return;
+        const res = await launchTarget({
+          kind: button.kind,
+          target: button.target,
+          args: button.args,
+          workDir: button.workDir,
+        });
+        (res.ok ? success : error)(res.message);
+      } finally {
+        launchingRef.current.delete(button.id);
       }
-      if (!button.target.trim()) {
-        error(`「${button.label}」还没有配置目标，请进入编辑模式设置`);
-        return;
-      }
-      const res = await launchTarget({
-        kind: button.kind,
-        target: button.target,
-        args: button.args,
-        workDir: button.workDir,
-      });
-      (res.ok ? success : error)(res.message);
     },
     [success, error],
   );

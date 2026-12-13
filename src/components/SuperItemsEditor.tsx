@@ -6,6 +6,13 @@ import { makeId } from "../lib/id";
 /** 超级按钮成员允许的四种单目标类型 */
 export const SINGLE_KINDS: SingleKind[] = ["url", "dir", "file", "app"];
 
+/**
+ * 单个超级按钮的成员数量上限。
+ * 点击时会并发打开全部成员，过多会在瞬间创建大量进程拖慢系统；
+ * 20 已远超日常使用（默认内置超级按钮最多 3 个成员）。
+ */
+export const MAX_MULTI_ITEMS = 20;
+
 /** 编辑中的成员目标：argsText 用于输入框回显，保存时解析为 args */
 export interface ItemDraft extends MultiItem {
   argsText: string;
@@ -129,10 +136,16 @@ export function SuperItemsEditor({ items, onChange, onPickItem }: Props) {
       <button
         type="button"
         className="tool-btn multi-add"
+        disabled={items.length >= MAX_MULTI_ITEMS}
+        title={
+          items.length >= MAX_MULTI_ITEMS
+            ? `最多添加 ${MAX_MULTI_ITEMS} 个目标（同时打开过多会拖慢系统）`
+            : undefined
+        }
         onClick={() => onChange((prev) => [...prev, newItemDraft()])}
       >
         <IconPlus size={12} />
-        添加一个目标
+        {items.length >= MAX_MULTI_ITEMS ? `已达上限（${MAX_MULTI_ITEMS} 个）` : "添加一个目标"}
       </button>
     </div>
   );
