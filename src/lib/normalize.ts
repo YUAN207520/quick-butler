@@ -44,12 +44,18 @@ export function normalizeConfig(config: AppConfig): AppConfig {
       changed = true;
     }
 
+    // 单个分组内部是否有改动：map 总会返回新数组，
+    // 必须用独立标记判断，才能真正做到「无改动返回原引用」
+    let groupChanged = false;
     const buttons: ShortcutButton[] = kept.map((button) => {
       const normalized =
         button.items.length > MAX_MULTI_ITEMS
           ? { ...button, items: button.items.slice(0, MAX_MULTI_ITEMS) }
           : button;
-      if (normalized !== button) changed = true;
+      if (normalized !== button) {
+        groupChanged = true;
+        changed = true;
+      }
 
       if (!buttonIds.has(normalized.id)) {
         buttonIds.add(normalized.id);
@@ -57,11 +63,14 @@ export function normalizeConfig(config: AppConfig): AppConfig {
       }
       const bid = makeId("btn");
       buttonIds.add(bid);
+      groupChanged = true;
       changed = true;
       return { ...normalized, id: bid };
     });
 
-    if (gid === group.id && buttons === kept) return group;
+    // kept !== group.buttons 说明发生了容量截断
+    const trimmed = kept !== group.buttons;
+    if (!groupChanged && !trimmed && gid === group.id) return group;
     return { ...group, id: gid, buttons };
   });
 
