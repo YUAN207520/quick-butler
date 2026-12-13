@@ -501,6 +501,16 @@ async fn write_text_to(path: String, content: String) -> Result<(), String> {
 async fn read_text_from(path: String) -> Result<String, String> {
     let target = validated_config_path(&path)?;
     tauri::async_runtime::spawn_blocking(move || {
+        // 与写入侧共用同一上限：用户误选超大文件时直接拒绝，
+        // 避免一次读入数百 MB 文本再交给 JSON.parse 卡死 WebView
+        let size = fs::metadata(&target)
+            .map_err(|e| format!("读取文件失败：{e}"))?
+            .len();
+        if size > MAX_CONFIG_BYTES as u64 {
+            return Err(format!(
+                "配置文件过大：{size} 字节，上限 {MAX_CONFIG_BYTES} 字节"
+            ));
+        }
         fs::read_to_string(&target).map_err(|e| format!("读取文件失败：{e}"))
     })
     .await
@@ -1159,6 +1169,35 @@ mod tests {
         let expanded = expand("%USERPROFILE%");
         assert_eq!(expanded, home);
         assert!(Path::new(&expanded).is_dir(), "展开后的用户目录应存在");
+    }
+
+    #[test]
+    fn read_text_from_rejects_oversized_file() {
+        let dir = std::env::temp_dir().join(format!("qb_read_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("big.json");
+        // 略超上限，验证读取侧与写入侧使用同一约束
+        let payload = "x".repeat(MAX_CONFIG_BYTES + 1);
+        fs::write(&path, payload).unwrap();
+
+        let res = tauri::async_runtime::block_on(read_text_from(path.display().to_string()));
+        let err = res.expect_err("超限文件应被拒绝");
+        assert!(err.contains("配置文件过大"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_text_from_accepts_normal_file() {
+        let dir = std::env::temp_dir().join(format!("qb_read_ok_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("ok.json");
+        fs::write(&path, "{\"version\":1}").unwrap();
+
+        let res = tauri::async_runtime::block_on(read_text_from(path.display().to_string()));
+        assert_eq!(res.unwrap(), "{\"version\":1}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
