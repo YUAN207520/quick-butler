@@ -1,0 +1,50 @@
+import {
+  groupCapacity,
+  isPlaceholder,
+  type AppConfig,
+  type ShortcutButton,
+  type ShortcutGroup,
+} from "../types/config";
+import { makeId } from "./id";
+
+/**
+ * 把配置收敛到合法范围：
+ * - 按钮数量截断到分组容量（超出容量的按钮会被网格溢出隐藏，永久不可见）
+ * - 分组 id / 按钮 id 去重（重复 id 会导致 React key 冲突与操作错位）
+ *
+ * 单独成模块而非放在 persist.ts：persist 依赖 Tauri invoke，
+ * 纯函数抽离后可在 Node 环境下直接单测。
+ */
+export function normalizeConfig(config: AppConfig): AppConfig {
+  const groupIds = new Set<string>();
+  const buttonIds = new Set<string>();
+
+  const groups: ShortcutGroup[] = config.groups.map((group) => {
+    let gid = group.id;
+    if (groupIds.has(gid)) gid = makeId("group");
+    groupIds.add(gid);
+
+    const capacity = groupCapacity(group);
+    // 超容量时优先保留真实按钮，其次才是占位符，避免被占位符挤掉用户数据
+    let kept = group.buttons;
+    if (kept.length > capacity) {
+      const real = kept.filter((b) => !isPlaceholder(b));
+      const pads = kept.filter((b) => isPlaceholder(b));
+      kept = [...real, ...pads].slice(0, capacity);
+    }
+
+    const buttons: ShortcutButton[] = kept.map((button) => {
+      if (!buttonIds.has(button.id)) {
+        buttonIds.add(button.id);
+        return button;
+      }
+      const bid = makeId("btn");
+      buttonIds.add(bid);
+      return { ...button, id: bid };
+    });
+
+    return { ...group, id: gid, buttons };
+  });
+
+  return { ...config, groups };
+}

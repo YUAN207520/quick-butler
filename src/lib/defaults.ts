@@ -135,9 +135,17 @@ export const createDefaultConfig = (): AppConfig => ({
         b("超级 ADB", "app", "D:\\Tools\\SuperAdb\\SuperAdb.exe"),
         b("用例转换", "app", "D:\\Tools\\CaseConverter\\CaseConverter.exe"),
         b("智能清洁工", "app", "D:\\Tools\\Cleaner\\Cleaner.exe"),
-        b("VS Code", "app", "C:\\Users\\%USERNAME%\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"),
+        b(
+          "VS Code",
+          "app",
+          "C:\\Users\\%USERNAME%\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+        ),
         b("Git Bash", "app", "C:\\Program Files\\Git\\git-bash.exe"),
-        b("Windows Terminal", "app", "C:\\Users\\%USERNAME%\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe"),
+        b(
+          "Windows Terminal",
+          "app",
+          "C:\\Users\\%USERNAME%\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe",
+        ),
         b("画图", "app", "%WINDIR%\\System32\\mspaint.exe"),
         b("写字板", "app", "%WINDIR%\\System32\\write.exe"),
         b("控制面板", "app", "%WINDIR%\\System32\\control.exe"),
@@ -153,5 +161,5 @@ export const createDefaultConfig = (): AppConfig => ({
         b("超级 AI", "url", "https://chat.deepseek.com/"),
       ],
     },
-],
+  ],
 });

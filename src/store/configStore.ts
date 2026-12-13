@@ -1,11 +1,7 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import type { AppConfig, ShortcutButton } from "../types/config";
-import {
-  createPlaceholder,
-  groupCapacity,
-  isPlaceholder,
-} from "../types/config";
+import { createPlaceholder, groupCapacity, isPlaceholder } from "../types/config";
 import { createDefaultConfig } from "../lib/defaults";
 import { makeId } from "../lib/id";
 import { loadConfig, readConfigCache, saveConfig, writeConfigCache } from "../lib/persist";
@@ -55,11 +51,7 @@ interface ConfigState {
   /** 重命名分组标题（编辑模式下双击分组标签） */
   renameGroup: (groupId: string, title: string) => void;
   /** 新增按钮；slotId 指定回填某空白占位，否则回填第一个占位；无空位且已满时返回 false */
-  addButton: (
-    groupId: string,
-    button: Omit<ShortcutButton, "id">,
-    slotId?: string,
-  ) => boolean;
+  addButton: (groupId: string, button: Omit<ShortcutButton, "id">, slotId?: string) => boolean;
   updateButton: (groupId: string, buttonId: string, patch: Partial<ShortcutButton>) => void;
   removeButton: (groupId: string, buttonId: string) => void;
   /** 把按钮内容复制到内部剪贴板 */
@@ -188,8 +180,9 @@ export const useConfigStore = create<ConfigState>()(
           const target = s.config.groups.find((x) => x.id === groupId);
           if (!target) return;
           // slotId 只在指向空白占位时才有意义，指向已填按钮时不覆盖
-          const named =
-            slotId ? target.buttons.findIndex((b) => b.id === slotId && isPlaceholder(b)) : -1;
+          const named = slotId
+            ? target.buttons.findIndex((b) => b.id === slotId && isPlaceholder(b))
+            : -1;
           const slot = named >= 0 ? named : target.buttons.findIndex((b) => isPlaceholder(b));
           const entry: ShortcutButton = { ...button, id };
           if (slot >= 0) {
@@ -248,8 +241,9 @@ export const useConfigStore = create<ConfigState>()(
           const target = s.config.groups.find((x) => x.id === groupId);
           if (!target) return;
           // slotId 只在指向空白占位时才有意义，指向已填按钮时不覆盖
-          const named =
-            slotId ? target.buttons.findIndex((b) => b.id === slotId && isPlaceholder(b)) : -1;
+          const named = slotId
+            ? target.buttons.findIndex((b) => b.id === slotId && isPlaceholder(b))
+            : -1;
           const slot = named >= 0 ? named : target.buttons.findIndex((b) => isPlaceholder(b));
           const entry: ShortcutButton = { ...clip, id };
           if (slot >= 0) {
@@ -293,6 +287,8 @@ export const useConfigStore = create<ConfigState>()(
             if (!hasSlot && toG.buttons.length >= groupCapacity(toG)) return;
           }
           const [btn] = fromG.buttons.splice(idx, 1);
+          // idx 已由 findIndex 保证有效，但 splice 的返回类型仍是可空数组
+          if (!btn) return;
           if (fromGroupId !== toGroupId) {
             // 源位置留空，避免后续按钮整体前移
             fromG.buttons.splice(idx, 0, createPlaceholder(makeId("ph")));
@@ -301,21 +297,21 @@ export const useConfigStore = create<ConfigState>()(
             const target = Math.max(0, Math.min(index, toG.buttons.length));
             const at = toG.buttons[target];
             if (at && isPlaceholder(at)) {
-              toG.buttons[target] = { ...btn, placeholder: undefined };
+              toG.buttons[target] = { ...btn, placeholder: undefined } as ShortcutButton;
             } else if (toG.buttons.length >= groupCapacity(toG)) {
               // 落点被占用且已满：回填第一个空位，仍无则放弃（不应发生，前置已校验）
               const slot = toG.buttons.findIndex((b) => isPlaceholder(b));
               if (slot >= 0) {
-                toG.buttons[slot] = { ...btn, placeholder: undefined };
+                toG.buttons[slot] = { ...btn, placeholder: undefined } as ShortcutButton;
               } else {
-                toG.buttons.splice(target, 0, btn);
+                toG.buttons.splice(target, 0, btn as ShortcutButton);
               }
             } else {
-              toG.buttons.splice(target, 0, btn);
+              toG.buttons.splice(target, 0, btn as ShortcutButton);
             }
           } else {
             const target = Math.max(0, Math.min(index, toG.buttons.length));
-            toG.buttons.splice(target, 0, btn);
+            toG.buttons.splice(target, 0, btn as ShortcutButton);
           }
           moved = true;
         });
@@ -323,7 +319,7 @@ export const useConfigStore = create<ConfigState>()(
         return moved;
       },
 
-setConfig: (config) => {
+      setConfig: (config) => {
         set((s) => {
           s.config = config;
         });

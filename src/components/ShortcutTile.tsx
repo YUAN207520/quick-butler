@@ -19,7 +19,10 @@ type Props = {
   onCopy: (group: string, button: ShortcutButton) => void;
   onPasteHere: (group: string, button: ShortcutButton) => void;
   onDelete: (group: string, button: ShortcutButton) => void;
-  onDragStart: (e: React.DragEvent, payload: { groupId: string; buttonId: string; index: number }) => void;
+  onDragStart: (
+    e: React.DragEvent,
+    payload: { groupId: string; buttonId: string; index: number },
+  ) => void;
   onDragOver: (e: React.DragEvent, groupId: string, index: number) => void;
   onDragEnd: () => void;
 };
@@ -98,14 +101,11 @@ export const ShortcutTile = memo(function ShortcutTile({
 
   return (
     <div
-      className={[
-        "shortcut",
-        accentClass,
-        editing ? "editing" : "",
-        dragging ? "dragging" : "",
-      ]
-        .filter(Boolean)
-        .join(" ") + dropClass}
+      className={
+        ["shortcut", accentClass, editing ? "editing" : "", dragging ? "dragging" : ""]
+          .filter(Boolean)
+          .join(" ") + dropClass
+      }
       role="button"
       tabIndex={0}
       // 读屏播报简洁名称；完整信息（目标/备注）由 title 承载

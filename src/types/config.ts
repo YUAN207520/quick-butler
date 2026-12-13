@@ -98,8 +98,7 @@ export type ShortcutGroup = z.infer<typeof groupSchema>;
 
 /** 每个分组的固定行数与容量 */
 export const GROUP_ROWS = 10;
-export const groupCapacity = (group: ShortcutGroup): number =>
-  group.columns * GROUP_ROWS;
+export const groupCapacity = (group: ShortcutGroup): number => group.columns * GROUP_ROWS;
 
 export const appConfigSchema = z.object({
   version: z.literal(1),

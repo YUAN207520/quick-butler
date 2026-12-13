@@ -63,13 +63,15 @@ export default function App() {
           ),
         );
         const failed = results.filter((r) => !r.ok);
+        // failed 非空时才取首条消息，避免索引可能为空
+        const firstError = failed[0]?.message ?? "未知错误";
         if (failed.length === 0) {
           success(`「${button.label}」已打开 ${valid.length} 个目标`);
         } else if (failed.length === valid.length) {
-          error(`「${button.label}」全部打开失败：${failed[0].message}`);
+          error(`「${button.label}」全部打开失败：${firstError}`);
         } else {
           error(
-            `「${button.label}」${valid.length - failed.length} 个成功，${failed.length} 个失败：${failed[0].message}`,
+            `「${button.label}」${valid.length - failed.length} 个成功，${failed.length} 个失败：${firstError}`,
           );
         }
         return;

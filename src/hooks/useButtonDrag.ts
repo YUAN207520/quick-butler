@@ -49,11 +49,7 @@ function commit(patch: Partial<DragSnapshot>) {
       snapshot.dropTarget !== null &&
       next.dropTarget.groupId === snapshot.dropTarget.groupId &&
       next.dropTarget.index === snapshot.dropTarget.index);
-  if (
-    next.payload === snapshot.payload &&
-    next.draggingId === snapshot.draggingId &&
-    sameDrop
-  ) {
+  if (next.payload === snapshot.payload && next.draggingId === snapshot.draggingId && sameDrop) {
     return;
   }
   snapshot = next;
@@ -64,9 +60,7 @@ function commit(patch: Partial<DragSnapshot>) {
  * 原生 HTML5 拖拽实现：跨分组移动 + 组内排序。
  * payload 存于模块级快照，避免 dragstart 中 setState 造成的数据竞争。
  */
-export function useButtonDrag(
-  onMove: (from: DragPayload, to: DropTarget) => void,
-) {
+export function useButtonDrag(onMove: (from: DragPayload, to: DropTarget) => void) {
   const state = useSyncExternalStore(subscribe, getSnapshot);
 
   const startDrag = useCallback((e: React.DragEvent, payload: DragPayload) => {
@@ -76,23 +70,20 @@ export function useButtonDrag(
     e.dataTransfer.setData("text/plain", payload.buttonId);
   }, []);
 
-  const dragOverButton = useCallback(
-    (e: React.DragEvent, groupId: string, index: number) => {
-      if (!snapshot.payload) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      const el = e.currentTarget as HTMLElement;
-      const key = `${groupId}:${index}`;
-      let mid = rectCache.get(key);
-      if (mid === undefined) {
-        const rect = el.getBoundingClientRect();
-        mid = rect.top + rect.height / 2;
-        rectCache.set(key, mid);
-      }
-      commit({ dropTarget: { groupId, index: e.clientY > mid ? index + 1 : index } });
-    },
-    [],
-  );
+  const dragOverButton = useCallback((e: React.DragEvent, groupId: string, index: number) => {
+    if (!snapshot.payload) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const el = e.currentTarget as HTMLElement;
+    const key = `${groupId}:${index}`;
+    let mid = rectCache.get(key);
+    if (mid === undefined) {
+      const rect = el.getBoundingClientRect();
+      mid = rect.top + rect.height / 2;
+      rectCache.set(key, mid);
+    }
+    commit({ dropTarget: { groupId, index: e.clientY > mid ? index + 1 : index } });
+  }, []);
 
   const dropOnPanel = useCallback(
     (e: React.DragEvent, groupId: string, count: number) => {
@@ -102,8 +93,7 @@ export function useButtonDrag(
       // 落点缓存可能来自别的分组（拖过另一面板但未落在任何格子上），
       // 此时应按当前面板的末尾追加处理，而不是套用别处的索引
       const cached = snapshot.dropTarget;
-      const target =
-        cached && cached.groupId === groupId ? cached : { groupId, index: count };
+      const target = cached && cached.groupId === groupId ? cached : { groupId, index: count };
       // 同组内向后移动时，移除元素会让目标索引前移一位
       const adjusted =
         from.groupId === target.groupId && from.index < target.index

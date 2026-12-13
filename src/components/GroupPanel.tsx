@@ -56,7 +56,10 @@ export const GroupPanel = memo(function GroupPanel({
   const capacity = groupCapacity(group);
 
   const handleMove = useCallback(
-    (from: { groupId: string; buttonId: string; index: number }, to: { groupId: string; index: number }) => {
+    (
+      from: { groupId: string; buttonId: string; index: number },
+      to: { groupId: string; index: number },
+    ) => {
       const ok = moveButton(from.groupId, from.buttonId, to.groupId, to.index);
       if (!ok) {
         // 移动失败只可能是目标分组已满，提示应指向目标分组而非当前面板
@@ -272,14 +275,12 @@ export const GroupPanel = memo(function GroupPanel({
           <BlankTile key={`blank-${i}`} fillable={editing} onClick={() => handleAdd()} />
         ))}
 
-        {visible.length === 0 && isSearching && (
-          <div className="empty-hint">没有匹配的按钮</div>
-        )}
+        {visible.length === 0 && isSearching && <div className="empty-hint">没有匹配的按钮</div>}
 
         {realCount === 0 && !editing && !isSearching && (
           <div className="empty-hint">这个分组还没有按钮</div>
         )}
       </div>
-</section>
+    </section>
   );
 });

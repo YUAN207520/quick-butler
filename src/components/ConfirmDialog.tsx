@@ -15,6 +15,13 @@ const useConfirmStore = create<ConfirmState>(() => ({
   resolve: null,
 }));
 
+/** 结束当前对话框：先清状态再兑现 Promise，避免重入时拿到旧 resolve。 */
+function finish(ok: boolean) {
+  const r = useConfirmStore.getState().resolve;
+  useConfirmStore.setState({ open: false, resolve: null });
+  r?.(ok);
+}
+
 /**
  * 自绘确认对话框。Tauri WebView2 中原生 confirm 不可靠（
  * 返回值恒为 true），因此统一走此实现。
@@ -46,12 +53,6 @@ export function ConfirmDialog() {
   }, [open]);
 
   if (!open) return null;
-
-  const finish = (ok: boolean) => {
-    const r = useConfirmStore.getState().resolve;
-    useConfirmStore.setState({ open: false, resolve: null });
-    r?.(ok);
-  };
 
   return (
     <>

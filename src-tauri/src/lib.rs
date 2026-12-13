@@ -156,19 +156,43 @@ fn expand(raw: &str) -> String {
     out
 }
 
+/// 统一启动 explorer：Windows 下必须传原始命令行，
+/// 因为 explorer.exe 不按 CommandLineToArgvW 规则解析参数，
+/// Rust 的 `.arg()` 会额外转义引号，导致 `/select` 开关被忽略。
+///
+/// `select` 为 true 时在文件夹中选中 `path`，否则直接打开该目录。
+fn open_explorer(path: &Path, select: bool) -> std::io::Result<std::process::Child> {
+    let mut cmd = Command::new("explorer");
+    let spec = if select {
+        format!("/select,\"{}\"", path.display())
+    } else {
+        format!("\"{}\"", path.display())
+    };
+    #[cfg(windows)]
+    cmd.raw_arg(spec);
+    #[cfg(not(windows))]
+    cmd.arg(spec);
+    cmd.spawn()
+}
+
 /// 用资源管理器打开目录。
 fn reveal_dir(path: &Path) -> LaunchResult {
-    let mut cmd = Command::new("explorer");
-    // 同 open_app_folder：explorer 需要原始命令行，否则含空格的路径会被转义坏掉
-    #[cfg(windows)]
-    cmd.raw_arg(format!("\"{}\"", path.display()));
-    #[cfg(not(windows))]
-    cmd.arg(path);
-    match cmd.spawn() {
+    match open_explorer(path, false) {
         // explorer.exe 常以非零码退出，这里只关心能否启动
         Ok(_) => ok(format!("已打开目录 {}", path.display())),
         Err(e) => err(format!("打开目录失败：{e}")),
     }
+}
+
+/// 是否可直接 spawn 的可执行文件。
+/// .msc/.bat/.lnk/.cpl 等没有进程映像，交给系统默认关联程序处理。
+fn is_directly_executable(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
+            .as_deref(),
+        Some("exe") | Some("com")
+    )
 }
 
 /// 用系统默认关联程序打开文件。走 opener 插件，避免 cmd start 的控制台闪烁与转义问题。
@@ -223,12 +247,8 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
                 Ok(p) => p,
                 Err(e) => return err(e),
             };
-            // 只有可执行文件能直接 spawn；.msc/.bat/.lnk/.cpl 等交给系统默认关联程序
-            let ext = path
-                .extension()
-                .map(|s| s.to_string_lossy().to_ascii_lowercase())
-                .unwrap_or_default();
-            if ext != "exe" && ext != "com" {
+            // 只有可执行文件能直接 spawn；其余交给系统默认关联程序
+            if !is_directly_executable(&path) {
                 return open_file(&app, &path);
             }
             // 进程创建与工作目录检查放到阻塞线程池，避免网络盘上阻塞异步执行器
@@ -343,30 +363,33 @@ async fn load_config<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, St
 }
 
 /// 原子写入配置：先写临时文件再替换，避免写到一半损坏。
+/// 原子写入文本文件：先写临时文件并落盘，再 rename 覆盖目标。
+/// 中途失败会删除临时文件，避免留下半成品或损坏原文件。
+fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
+    let tmp = path.with_extension("json.tmp");
+    let write = (|| -> Result<(), String> {
+        let mut f = fs::File::create(&tmp).map_err(|e| format!("创建临时文件失败：{e}"))?;
+        f.write_all(content.as_bytes())
+            .map_err(|e| format!("写入文件失败：{e}"))?;
+        // 落盘失败说明数据可能未真正写入，继续 rename 会得到损坏的文件
+        f.sync_all().map_err(|e| format!("同步文件到磁盘失败：{e}"))
+    })();
+    if let Err(e) = write {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("替换文件失败：{e}")
+    })
+}
+
 #[tauri::command]
 async fn save_config<R: Runtime>(app: AppHandle<R>, content: String) -> Result<(), String> {
     let path = config_file(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let tmp = path.with_extension("json.tmp");
-        // 写入失败时删除半成品临时文件，避免不断累积垃圾
-        let write = (|| -> Result<(), String> {
-            let mut f = fs::File::create(&tmp).map_err(|e| format!("创建临时文件失败：{e}"))?;
-            f.write_all(content.as_bytes())
-                .map_err(|e| format!("写入配置失败：{e}"))?;
-            // 落盘失败说明数据可能未真正写入，继续 rename 会得到损坏的配置
-            f.sync_all().map_err(|e| format!("同步配置到磁盘失败：{e}"))
-        })();
-        if let Err(e) = write {
-            let _ = fs::remove_file(&tmp);
-            return Err(e);
-        }
-        fs::rename(&tmp, &path).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            format!("替换配置文件失败：{e}")
-        })
-    })
-    .await
-    .map_err(|e| format!("保存任务异常：{e}"))?
+    tauri::async_runtime::spawn_blocking(move || atomic_write_text(&path, &content))
+        .await
+        .map_err(|e| format!("保存任务异常：{e}"))?
 }
 
 /// 校验导入/导出路径：仅允许 JSON 文件，拒绝明显敏感的系统目录。
@@ -515,14 +538,7 @@ async fn set_autostart(enabled: bool) -> Result<LaunchResult, String> {
 async fn open_app_folder() -> LaunchResult {
     match tauri::async_runtime::spawn_blocking(|| {
         let exe = std::env::current_exe()?;
-        let mut cmd = Command::new("explorer");
-        // explorer.exe 不按 CommandLineToArgvW 规则解析引号，
-        // Rust 的 .arg() 会额外转义导致 /select 开关失效，必须传原始命令行
-        #[cfg(windows)]
-        cmd.raw_arg(format!("/select,\"{}\"", exe.display()));
-        #[cfg(not(windows))]
-        cmd.arg(format!("/select,\"{}\"", exe.display()));
-        cmd.spawn()
+        open_explorer(&exe, true)
     })
     .await
     {
@@ -545,6 +561,16 @@ fn show_main_window<R: Runtime>(app: AppHandle<R>) {
 /// 关闭时若窗口已最大化，用它作为下次还原的目标尺寸。
 static RESTORE_GEOMETRY: Mutex<Option<WindowState>> = Mutex::new(None);
 
+/// 恢复窗口尺寸的合理上下限：过小会导致界面不可用，
+/// 过大则可能是异常数据（如多屏拔插后的超宽分辨率）。
+const MIN_WINDOW_W: i32 = 320;
+const MIN_WINDOW_H: i32 = 240;
+const MAX_WINDOW_DIM: i32 = 10000;
+/// 判定「窗口仍在屏幕内」所需的最小可见交集，
+/// 避免只露出一两像素的窗口被当成有效位置。
+const MIN_VISIBLE_OVERLAP_W: i32 = 80;
+const MIN_VISIBLE_OVERLAP_H: i32 = 40;
+
 /// 保存的窗口几何信息（物理像素）。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 struct WindowState {
@@ -553,6 +579,38 @@ struct WindowState {
     width: u32,
     height: u32,
     maximized: bool,
+}
+
+/// 矩形区域（物理像素），用于判断窗口是否仍落在某个显示器内。
+#[derive(Debug, Clone, Copy)]
+struct Rect {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+/// 两个矩形是否有足够大的可见交集。
+/// 只要还有一条边完全露出就认为可见，避免窗口被判定为「已移出屏幕」而丢失位置。
+fn rects_overlap_enough(win: Rect, screen: Rect) -> bool {
+    let overlap_w = (win.x + win.width).min(screen.x + screen.width) - win.x.max(screen.x);
+    let overlap_h = (win.y + win.height).min(screen.y + screen.height) - win.y.max(screen.y);
+    overlap_w >= MIN_VISIBLE_OVERLAP_W && overlap_h >= MIN_VISIBLE_OVERLAP_H
+}
+
+/// 窗口位置是否仍在任意显示器上。没有显示器信息时按「在屏内」处理，
+/// 宁可按保存的位置恢复，也不要因为读不到显示器就放弃用户设置。
+fn is_on_any_screen(state: WindowState, screens: &[Rect]) -> bool {
+    if screens.is_empty() {
+        return true;
+    }
+    let win = Rect {
+        x: state.x,
+        y: state.y,
+        width: state.width.clamp(MIN_WINDOW_W as u32, MAX_WINDOW_DIM as u32) as i32,
+        height: state.height.clamp(MIN_WINDOW_H as u32, MAX_WINDOW_DIM as u32) as i32,
+    };
+    screens.iter().any(|screen| rects_overlap_enough(win, *screen))
 }
 
 fn window_state_file(app: &AppHandle<impl Runtime>) -> Option<PathBuf> {
@@ -566,9 +624,17 @@ fn load_window_state(app: &AppHandle<impl Runtime>) -> Option<WindowState> {
 }
 
 fn persist_window_state(app: &AppHandle<impl Runtime>, state: WindowState) {
-    let Some(path) = window_state_file(app) else { return };
-    if let Ok(raw) = serde_json::to_vec(&state) {
-        let _ = fs::write(path, raw);
+    let Some(path) = window_state_file(app) else {
+        eprintln!("窗口状态未保存：无法定位配置目录");
+        return;
+    };
+    let Ok(raw) = serde_json::to_string(&state) else {
+        eprintln!("窗口状态未保存：序列化失败");
+        return;
+    };
+    // 用原子写入避免断电时留下损坏的 json，导致下次启动窗口位置异常
+    if let Err(e) = atomic_write_text(&path, &raw) {
+        eprintln!("窗口状态未保存：{e}");
     }
 }
 
@@ -601,26 +667,29 @@ pub fn run() {
         .setup(|app| {
             // 恢复上次的窗口尺寸/位置；若上次坐标已不在任何显示器内（如拔掉副屏），
             // 则跳过位置恢复，让窗口按配置居中，避免跑到屏幕外。
-            if let Some(state) = load_window_state(&app.handle()) {
+            if let Some(state) = load_window_state(app.handle()) {
                 if let Some(win) = app.get_webview_window("main") {
-                    let width = state.width.clamp(320, 10000) as i32;
-                    let height = state.height.clamp(240, 10000) as i32;
+                    let width = state.width.clamp(MIN_WINDOW_W as u32, MAX_WINDOW_DIM as u32) as i32;
+                    let height =
+                        state.height.clamp(MIN_WINDOW_H as u32, MAX_WINDOW_DIM as u32) as i32;
                     // 只要窗口与任一显示器有足够的可见交集，就认为坐标有效
                     let on_screen = app
                         .available_monitors()
                         .map(|monitors| {
-                            if monitors.is_empty() {
-                                return true;
-                            }
-                            monitors.iter().any(|m| {
-                                let mp = m.position();
-                                let ms = m.size();
-                                let overlap_w = (state.x + width).min(mp.x + ms.width as i32)
-                                    - state.x.max(mp.x);
-                                let overlap_h = (state.y + height).min(mp.y + ms.height as i32)
-                                    - state.y.max(mp.y);
-                                overlap_w >= 80 && overlap_h >= 40
-                            })
+                            let screens: Vec<Rect> = monitors
+                                .iter()
+                                .map(|m| {
+                                    let p = m.position();
+                                    let s = m.size();
+                                    Rect {
+                                        x: p.x,
+                                        y: p.y,
+                                        width: s.width as i32,
+                                        height: s.height as i32,
+                                    }
+                                })
+                                .collect();
+                            is_on_any_screen(state, &screens)
                         })
                         .unwrap_or(true);
                     if on_screen {
@@ -705,7 +774,7 @@ pub fn run() {
                                 }
                             }
                         }
-                        persist_window_state(&app, state);
+                        persist_window_state(app, state);
                     }
                 }
             }
@@ -715,6 +784,162 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directly_executable_recognizes_exe_and_com() {
+        assert!(is_directly_executable(Path::new("C:\\App\\tool.exe")));
+        assert!(is_directly_executable(Path::new("C:\\App\\tool.COM")));
+        assert!(is_directly_executable(Path::new("C:\\App\\tool.Exe")));
+    }
+
+    #[test]
+    fn directly_executable_rejects_shell_targets() {
+        for name in [
+            "script.bat",
+            "link.lnk",
+            "console.msc",
+            "panel.cpl",
+            "notes.txt",
+            "noext",
+        ] {
+            assert!(
+                !is_directly_executable(Path::new(name)),
+                "{name} 不应被当作可执行映像"
+            );
+        }
+    }
+
+    #[test]
+    fn atomic_write_creates_file_with_content() {
+        let dir = std::env::temp_dir().join(format!("qb_atomic_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+
+        atomic_write_text(&path, "{\"a\":1}").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\":1}");
+
+        // 覆盖写应替换旧内容且不留临时文件
+        atomic_write_text(&path, "{\"a\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\":2}");
+        assert!(!path.with_extension("json.tmp").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rects_overlap_requires_meaningful_intersection() {
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        // 完整落在屏幕内
+        assert!(rects_overlap_enough(
+            Rect {
+                x: 100,
+                y: 100,
+                width: 400,
+                height: 300,
+            },
+            screen
+        ));
+        // 完全在屏幕外
+        assert!(!rects_overlap_enough(
+            Rect {
+                x: 3000,
+                y: 0,
+                width: 400,
+                height: 300,
+            },
+            screen
+        ));
+        // 只露出不足阈值的一条边，视为不可见
+        assert!(!rects_overlap_enough(
+            Rect {
+                x: -390,
+                y: 100,
+                width: 400,
+                height: 300,
+            },
+            screen
+        ));
+    }
+
+    #[test]
+    fn on_screen_false_when_all_displays_are_gone() {
+        let state = WindowState {
+            x: 5000,
+            y: 5000,
+            width: 900,
+            height: 600,
+            maximized: false,
+        };
+        let screens = [Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }];
+        assert!(!is_on_any_screen(state, &screens));
+    }
+
+    #[test]
+    fn on_screen_accepts_second_monitor() {
+        let state = WindowState {
+            x: 2000,
+            y: 100,
+            width: 900,
+            height: 600,
+            maximized: false,
+        };
+        let screens = [
+            Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            Rect {
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        ];
+        assert!(is_on_any_screen(state, &screens));
+    }
+
+    #[test]
+    fn on_screen_defaults_to_visible_without_monitor_data() {
+        let state = WindowState {
+            x: 10,
+            y: 10,
+            width: 900,
+            height: 600,
+            maximized: false,
+        };
+        assert!(is_on_any_screen(state, &[]));
+    }
+
+    #[test]
+    fn window_state_offscreen_is_clamped_before_overlap_check() {
+        // 异常超大的保存尺寸被 clamp 后仍应能正常参与交集判断
+        let state = WindowState {
+            x: 0,
+            y: 0,
+            width: 999_999,
+            height: 999_999,
+            maximized: false,
+        };
+        let screens = [Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }];
+        assert!(is_on_any_screen(state, &screens));
+    }
 
     #[test]
     fn expands_userprofile_placeholder() {

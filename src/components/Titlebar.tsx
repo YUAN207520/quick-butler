@@ -2,12 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useConfigStore } from "../store/configStore";
 import { confirmDialog } from "./ConfirmDialog";
-import {
-  IconClose,
-  IconMinus,
-  IconRestore,
-  IconSquare,
-} from "./Icons";
+import { IconClose, IconMinus, IconRestore, IconSquare } from "./Icons";
 
 /** 自定义标题栏：可拖拽移动、双击最大化、右侧窗口控制按钮。 */
 export function Titlebar() {
@@ -21,10 +16,16 @@ export function Titlebar() {
       setMaximized(v);
       document.body.classList.toggle("maximized", v);
     };
-    win.isMaximized().then(sync).catch(() => {});
+    win
+      .isMaximized()
+      .then(sync)
+      .catch(() => {});
     win
       .onResized(() => {
-        win.isMaximized().then(sync).catch(() => {});
+        win
+          .isMaximized()
+          .then(sync)
+          .catch(() => {});
       })
       .then((fn) => {
         unlisten = fn;
@@ -41,7 +42,7 @@ export function Titlebar() {
   // 关闭前先把待写入的配置落盘，避免防抖窗口内关闭丢数据。
   // 落盘失败时明确告知用户，避免以为已保存而关窗丢数据。
   const onClose = useCallback(async () => {
-    let failed = false;
+    let failed: boolean;
     try {
       await useConfigStore.getState().flushPendingSave();
       failed = useConfigStore.getState().saveState === "error";

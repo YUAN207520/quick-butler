@@ -52,11 +52,11 @@ function render(size) {
   };
 
   const BOLT = [
-    [0.56, 0.10],
-    [0.30, 0.55],
+    [0.56, 0.1],
+    [0.3, 0.55],
     [0.47, 0.55],
-    [0.42, 0.90],
-    [0.70, 0.44],
+    [0.42, 0.9],
+    [0.7, 0.44],
     [0.52, 0.44],
   ];
   const insideBolt = (nx, ny) => {
@@ -76,7 +76,10 @@ function render(size) {
     raw[rowStart] = 0;
     for (let x = 0; x < size; x++) {
       // 超采样累积
-      let ar = 0, ag = 0, ab = 0, aa = 0;
+      let ar = 0,
+        ag = 0,
+        ab = 0,
+        aa = 0;
       for (let sy = 0; sy < SS; sy++) {
         for (let sx = 0; sx < SS; sx++) {
           const px = x + (sx + 0.5) / SS;
@@ -91,14 +94,14 @@ function render(size) {
           r = 245 - t * 30;
           g = 168 - t * 60;
           b = 206 - t * 40;
-          if (ny < 0.30) {
-            const hi = (1 - ny / 0.30) * 0.22;
+          if (ny < 0.3) {
+            const hi = (1 - ny / 0.3) * 0.22;
             r = Math.min(255, r + 255 * hi);
             g = Math.min(255, g + 255 * hi);
             b = Math.min(255, b + 255 * hi);
           }
           if (insideBolt(nx, ny)) {
-            const shine = Math.max(0, 1 - Math.hypot(nx - 0.42, ny - 0.30) * 2.2);
+            const shine = Math.max(0, 1 - Math.hypot(nx - 0.42, ny - 0.3) * 2.2);
             r = 255 - shine * 10;
             g = 252 - shine * 20;
             b = 238 - shine * 40;

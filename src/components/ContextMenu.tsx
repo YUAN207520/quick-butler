@@ -89,7 +89,7 @@ export function ContextMenuHost() {
           : e.key === "ArrowDown"
             ? (idx + 1) % nodes.length
             : (idx <= 0 ? nodes.length : idx) - 1;
-    nodes[next].focus();
+    nodes[next]?.focus();
   };
 
   return (

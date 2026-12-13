@@ -21,11 +21,11 @@ function insideRoundedRect(x, y, w, h, r) {
 
 /** 闪电多边形（相对坐标 0..1） */
 const BOLT = [
-  [0.56, 0.10],
-  [0.30, 0.55],
+  [0.56, 0.1],
+  [0.3, 0.55],
   [0.47, 0.55],
-  [0.42, 0.90],
-  [0.70, 0.44],
+  [0.42, 0.9],
+  [0.7, 0.44],
   [0.52, 0.44],
 ];
 function insideBolt(nx, ny) {
@@ -51,19 +51,22 @@ for (let y = 0; y < SIZE; y++) {
     const nx = x / SIZE;
     const ny = y / SIZE;
 
-    let r = 0, g = 0, b = 0, a = 0;
+    let r = 0,
+      g = 0,
+      b = 0,
+      a = 0;
 
     if (insideRoundedRect(x, y, SIZE, SIZE, R)) {
       // 粉色渐变背景（左上→右下）
-      const t = (nx * 0.65 + ny * 0.35);
+      const t = nx * 0.65 + ny * 0.35;
       r = Math.round(245 - t * 30);
       g = Math.round(168 - t * 60);
       b = Math.round(206 - t * 40);
       a = 255;
 
       // 顶部高光
-      if (ny < 0.30) {
-        const hi = (1 - ny / 0.30) * 0.22;
+      if (ny < 0.3) {
+        const hi = (1 - ny / 0.3) * 0.22;
         r = Math.min(255, Math.round(r + 255 * hi));
         g = Math.min(255, Math.round(g + 255 * hi));
         b = Math.min(255, Math.round(b + 255 * hi));
@@ -71,7 +74,7 @@ for (let y = 0; y < SIZE; y++) {
 
       // 闪电图形
       if (insideBolt(nx, ny)) {
-        const shine = Math.max(0, 1 - Math.hypot(nx - 0.42, ny - 0.30) * 2.2);
+        const shine = Math.max(0, 1 - Math.hypot(nx - 0.42, ny - 0.3) * 2.2);
         r = Math.round(255 - shine * 10);
         g = Math.round(252 - shine * 20);
         b = Math.round(238 - shine * 40);

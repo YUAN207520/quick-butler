@@ -4,14 +4,7 @@ import { Banner } from "./Banner";
 import { GroupPanel } from "./GroupPanel";
 import { SearchBox } from "./SearchBox";
 import { Titlebar } from "./Titlebar";
-import {
-  IconCheck,
-  IconDownload,
-  IconEdit,
-  IconFolderOpen,
-  IconPower,
-  IconUpload,
-} from "./Icons";
+import { IconCheck, IconDownload, IconEdit, IconFolderOpen, IconPower, IconUpload } from "./Icons";
 import { useConfigStore, useEditStore, useSearchStore } from "../store/configStore";
 import { ButtonEditor } from "./ButtonEditor";
 import { useContextMenu } from "./ContextMenu";
@@ -108,9 +101,7 @@ export function AppShell({
 
   /** 分组按「列数」比例分配宽度，保证各分组内按钮宽度一致。
    * 依赖列数而非 groups 引用：按钮增删改不触发网格样式重算。 */
-  const columnsKey = config.groups
-    .map((g) => Math.max(1, g.columns))
-    .join(",");
+  const columnsKey = config.groups.map((g) => Math.max(1, g.columns)).join(",");
   const gridStyle = useMemo(
     () => ({
       gridTemplateColumns: columnsKey
