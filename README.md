@@ -51,6 +51,21 @@ npm run tauri dev
 
 首次运行会编译 Rust 依赖（约 3–5 分钟），之后增量编译只需数秒。
 
+## 质量检查
+
+提交前建议跑一遍，CI 会执行同样的检查：
+
+```bash
+npm run typecheck     # TypeScript 类型检查
+npm run lint          # ESLint（含 react-hooks 规则）
+npm run format:check  # Prettier 格式校验；用 npm run format 自动修复
+npm test              # 前端单元测试（vitest）
+
+cd src-tauri
+cargo clippy --all-targets -- -D warnings
+cargo test            # Rust 单元测试
+```
+
 ## 构建安装包
 
 ```bash
@@ -62,7 +77,7 @@ npm run tauri build
 - 可执行文件：`src-tauri/target/release/quick-butler.exe`
 - NSIS 安装包：`src-tauri/target/release/bundle/nsis/快捷管家_0.1.0_x64-setup.exe`
 
-> 构建产物与源码同在仓库内，`src-tauri/target/` 已被 `.gitignore` 忽略。
+> 构建产物输出到 `src-tauri/target/`，该目录已被 `.gitignore` 忽略，不进仓库。
 
 ---
 
@@ -71,9 +86,10 @@ npm run tauri build
 ```
 quick-butler/
 ├── src/                      # 前端（React + TS）
+│   ├── __tests__/            # 单元测试（vitest）
 │   ├── components/           # 标题栏、横幅、分组面板、按钮、编辑器
 │   ├── hooks/                # 拖拽排序
-│   ├── lib/                  # IPC 封装、配置持久化、默认配置
+│   ├── lib/                  # IPC 封装、配置持久化、默认配置、参数解析
 │   ├── store/                # Zustand 状态（配置 / 编辑模式 / 搜索）
 │   ├── types/                # zod schema 与 TS 类型
 │   ├── App.tsx
@@ -89,6 +105,9 @@ quick-butler/
 ├── scripts/
 │   ├── gen-icon.mjs          # 生成源图标
 │   └── gen-icons.mjs         # 生成全套 PNG / ICO
+├── .github/workflows/ci.yml  # CI：类型检查、lint、测试、clippy
+├── eslint.config.js
+├── .prettierrc.json
 └── vite.config.ts
 ```
 

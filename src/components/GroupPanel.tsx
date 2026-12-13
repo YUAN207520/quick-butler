@@ -141,6 +141,7 @@ export const GroupPanel = memo(function GroupPanel({
     <section
       className={`group-panel tone-${tone}`}
       style={{ ["--group-cols" as string]: group.columns }}
+      aria-label={group.title}
       onDragOver={(e) => {
         if (!editing) return;
         e.preventDefault();

@@ -80,6 +80,23 @@ const MAX_ARGS: usize = 64;
 const MAX_ARG_LEN: usize = 4096;
 const MAX_WORK_DIR_LEN: usize = 1024;
 
+/// 配置文件内容上限。正常配置（数十个按钮）远小于此值；
+/// 设上限是为了避免异常或恶意 payload 让阻塞线程池分配超大缓冲区。
+/// 4MB 足以容纳上万按钮，不会误伤正常使用。
+const MAX_CONFIG_BYTES: usize = 4 * 1024 * 1024;
+
+/// 校验待写入的配置内容大小，返回可读错误信息。
+fn validate_content_size(content: &str) -> Option<String> {
+    if content.len() > MAX_CONFIG_BYTES {
+        return Some(format!(
+            "内容过大：{} 字节，上限 {} 字节",
+            content.len(),
+            MAX_CONFIG_BYTES
+        ));
+    }
+    None
+}
+
 fn validate_launch_args(req: &LaunchRequest) -> Option<String> {
     if req.args.len() > MAX_ARGS {
         return Some(format!("启动参数过多（最多 {MAX_ARGS} 个）"));
@@ -386,6 +403,9 @@ fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
 
 #[tauri::command]
 async fn save_config<R: Runtime>(app: AppHandle<R>, content: String) -> Result<(), String> {
+    if let Some(msg) = validate_content_size(&content) {
+        return Err(msg);
+    }
     let path = config_file(&app)?;
     tauri::async_runtime::spawn_blocking(move || atomic_write_text(&path, &content))
         .await
@@ -456,6 +476,9 @@ fn validated_config_path(raw: &str) -> Result<PathBuf, String> {
 /// 把配置文本写到任意路径（导出用）。
 #[tauri::command]
 async fn write_text_to(path: String, content: String) -> Result<(), String> {
+    if let Some(msg) = validate_content_size(&content) {
+        return Err(msg);
+    }
     let target = validated_config_path(&path)?;
     tauri::async_runtime::spawn_blocking(move || {
         fs::write(&target, content.as_bytes()).map_err(|e| format!("写入文件失败：{e}"))
@@ -784,6 +807,26 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_content_size_accepts_normal_config() {
+        assert!(validate_content_size("{\"groups\":[]}").is_none());
+        assert!(validate_content_size("").is_none());
+    }
+
+    #[test]
+    fn validate_content_size_accepts_exactly_at_limit() {
+        let at_limit = "x".repeat(MAX_CONFIG_BYTES);
+        assert!(validate_content_size(&at_limit).is_none());
+    }
+
+    #[test]
+    fn validate_content_size_rejects_oversized_payload() {
+        let over = "x".repeat(MAX_CONFIG_BYTES + 1);
+        let msg = validate_content_size(&over).expect("超限应被拒绝");
+        assert!(msg.contains("内容过大"));
+        assert!(msg.contains(&MAX_CONFIG_BYTES.to_string()));
+    }
 
     #[test]
     fn directly_executable_recognizes_exe_and_com() {
