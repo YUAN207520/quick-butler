@@ -290,3 +290,21 @@ describe("容量边界", () => {
     expect(state().addButton("g1", button("tmp2", "第21个"))).toBe(false);
   });
 });
+
+describe("init 失败兜底", () => {
+  it("加载抛错时仍放行界面并回落到默认配置", async () => {
+    // 模拟 loadConfig 抛出意外错误：必须让 loaded 变 true 并给出默认配置，
+    // 否则界面会一直停在「正在加载配置…」，窗口也可能永不显示
+    const persist = await import("../lib/persist");
+    const spy = vi.spyOn(persist, "loadConfig").mockRejectedValueOnce(new Error("boom"));
+    try {
+      useConfigStore.setState({ loaded: false, config: configOf([group("g1", [])]) });
+      await useConfigStore.getState().init();
+      const s = state();
+      expect(s.loaded).toBe(true);
+      expect(s.config.groups.length).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

@@ -151,11 +151,12 @@ export const GroupPanel = memo(function GroupPanel({
       style={{ ["--group-cols" as string]: group.columns }}
       aria-label={group.title}
       onDragOver={(e) => {
-        if (!editing) return;
+        // 搜索态下按钮经过过滤，索引与真实位置不对应，禁止作为落点
+        if (!editing || isSearching) return;
         e.preventDefault();
       }}
       onDrop={(e) => {
-        if (!editing) return;
+        if (!editing || isSearching) return;
         dropOnPanel(e, group.id, group.buttons.length);
       }}
     >

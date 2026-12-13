@@ -12,7 +12,9 @@ const TOAST_DURATION_MS = 1500;
 
 export function ToastStack({ items }: { items: ToastItem[] }) {
   return (
-    <div className="toast-layer">
+    // role=status + aria-live=polite：屏幕阅读器会播报操作结果（已复制/保存失败等）。
+    // 提示本身是短暂的状态反馈，不应抢走当前焦点，因此用 polite 而非 assertive。
+    <div className="toast-layer" role="status" aria-live="polite" aria-atomic="true">
       {items.map((t) => (
         <div key={t.id} className={`toast ${t.kind}`}>
           <span className="toast-icon">

@@ -58,6 +58,13 @@ export const MAX_GROUP_TITLE_LEN = 24;
 export const MAX_BUTTON_LABEL_LEN = 40;
 export const MAX_BUTTON_NOTE_LEN = 200;
 
+/** 启动参数上限：与 Rust 侧 MAX_ARGS / MAX_ARG_LEN / MAX_WORK_DIR_LEN 保持一致。
+ *  前端提前拦下并给出可读提示，避免「保存成功、点击时才报错」的割裂体验。
+ *  长度单位是 UTF-8 字节（Rust 的 String::len 口径），不是字符数。 */
+export const MAX_ARGS = 64;
+export const MAX_ARG_LEN = 4096;
+export const MAX_WORK_DIR_LEN = 1024;
+
 /** 超级按钮的单个成员目标 */
 export const multiItemSchema = z.object({
   kind: singleKindSchema,
@@ -69,7 +76,9 @@ export type MultiItem = z.infer<typeof multiItemSchema>;
 
 export const buttonSchema = z.object({
   id: z.string().min(1),
-  label: z.string().min(1).max(MAX_BUTTON_LABEL_LEN),
+  // label 只要求是字符串：长度/空值由 normalize 收敛而非拒绝整份配置。
+  // 否则用户手改 JSON 把某个 label 清空，就会导致所有按钮一起丢失。
+  label: z.string(),
   kind: targetKindSchema,
   target: z.string(),
   args: z.array(z.string()).default([]),
@@ -77,7 +86,7 @@ export const buttonSchema = z.object({
   /** 超级按钮（kind=multi）的目标列表；其他类型忽略此字段 */
   items: z.array(multiItemSchema).default([]),
   accent: accentSchema.default("default"),
-  note: z.string().max(MAX_BUTTON_NOTE_LEN).optional(),
+  note: z.string().optional(),
   /** 删除按钮后原位保留的空白占位，不参与容量计数，新增按钮会优先回填 */
   placeholder: z.boolean().optional(),
 });
@@ -104,9 +113,10 @@ export const createPlaceholder = (id: string): ShortcutButton => ({
 
 export const groupSchema = z.object({
   id: z.string().min(1),
-  title: z.string().min(1).max(MAX_GROUP_TITLE_LEN),
+  // 与按钮一致：title/columns 越界由 normalize 收敛，不因单个字段拒绝整份配置
+  title: z.string(),
   /** 该分组的列数（1~4），行数固定 10 行，容量 = 列数 × 10 */
-  columns: z.number().int().min(1).max(4).default(2),
+  columns: z.number().int().default(2),
   buttons: z.array(buttonSchema),
 });
 export type ShortcutGroup = z.infer<typeof groupSchema>;
@@ -119,9 +129,12 @@ export const groupCapacity = (group: ShortcutGroup): number => group.columns * G
 export const DEFAULT_DESIGNER = "Zheng Zhongping";
 
 export const appConfigSchema = z.object({
+  // 版本不符/缺失说明是外部文件或来自未来版本：只有这种情况才拒绝整份配置
   version: z.literal(1),
-  designer: z.string().max(MAX_DESIGNER_LEN).default(DEFAULT_DESIGNER),
-  /** 至少保留一个分组：空配置会让主界面无任何可操作区域，用户无法自行恢复 */
+  // designer 长度越界由 normalize 收敛，不拒绝整份配置
+  designer: z.string().default(DEFAULT_DESIGNER),
+  /** 至少保留一个分组：空配置会让主界面无任何可操作区域，用户无法自行恢复。
+   *  这是结构性问题，保留拒绝（导入空数组时给出明确错误而非静默清空）。 */
   groups: z.array(groupSchema).min(1),
   /** 已执行的一次性迁移 id，避免每次启动重复改写用户配置 */
   migrations: z.array(z.string()).default([]),

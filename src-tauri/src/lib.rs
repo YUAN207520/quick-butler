@@ -119,14 +119,14 @@ fn validate_launch_args(req: &LaunchRequest) -> Option<String> {
         return Some(format!("启动参数过多（最多 {MAX_ARGS} 个）"));
     }
     if req.args.iter().any(|a| a.len() > MAX_ARG_LEN) {
-        return Some(format!("单个启动参数过长（最多 {MAX_ARG_LEN} 字符）"));
+        return Some(format!("单个启动参数过长（最多 {MAX_ARG_LEN} 字节）"));
     }
     if req
         .work_dir
         .as_ref()
         .is_some_and(|d| d.len() > MAX_WORK_DIR_LEN)
     {
-        return Some(format!("工作目录路径过长（最多 {MAX_WORK_DIR_LEN} 字符）"));
+        return Some(format!("工作目录路径过长（最多 {MAX_WORK_DIR_LEN} 字节）"));
     }
     None
 }
@@ -358,7 +358,9 @@ async fn probe_target(req: LaunchRequest) -> LaunchResult {
                 },
                 TargetKind::App => match require_existing(&target) {
                     Ok(p) if p.is_file() => ok("程序存在"),
-                    Ok(_) => err("该路径不是文件"),
+                    // 与 open_target 对齐：目录会被 open_file 交给资源管理器打开，不算错误
+                    Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
+                    Ok(_) => err("该路径既不是文件也不是目录"),
                     Err(e) => err(e),
                 },
                 TargetKind::Url => unreachable!(),
@@ -502,11 +504,9 @@ async fn write_text_to(path: String, content: String) -> Result<(), String> {
         return Err(msg);
     }
     let target = validated_config_path(&path)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        fs::write(&target, content.as_bytes()).map_err(|e| format!("写入文件失败：{e}"))
-    })
-    .await
-    .map_err(|e| format!("写入任务异常：{e}"))?
+    tauri::async_runtime::spawn_blocking(move || atomic_write_text(&target, &content))
+        .await
+        .map_err(|e| format!("写入任务异常：{e}"))?
 }
 
 /// 从任意路径读取配置文本（导入用）。
@@ -567,10 +567,16 @@ async fn set_autostart(enabled: bool) -> Result<LaunchResult, String> {
                 .args(["delete", AUTOSTART_KEY, "/v", AUTOSTART_NAME, "/f"])
                 .output()
                 .map_err(|e| format!("删除注册表项失败：{e}"))?;
-            if output.status.success() {
+            // 值本来就不存在时 reg 返回非零：这属于「已处于关闭状态」，
+            // 视为成功，否则用户永远关不掉一个本来就未开启的自启项。
+            // reg 的提示跟随系统语言，中英文两种文案都要覆盖。
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let missing = stderr.contains("找不到指定的注册表项或值")
+                || stderr.contains("unable to find the specified registry key or value");
+            if output.status.success() || missing {
                 Ok(ok("已关闭开机自启动"))
             } else {
-                Err(String::from_utf8_lossy(&output.stderr).to_string())
+                Err(stderr.to_string())
             }
         }
     })
@@ -690,7 +696,13 @@ fn persist_window_state(app: &AppHandle<impl Runtime>, state: WindowState) {
 }
 
 /// 采集当前窗口几何信息。
+/// 最小化时 Windows 报告的几何是退化值（位置 -32000、尺寸极小的占位值），
+/// 直接保存会让下次启动得到一个奇形怪状的小窗；因此最小化时返回 None，
+/// 调用方保留上一次的有效几何。
 fn capture_window_state(win: &tauri::WebviewWindow<impl Runtime>) -> Option<WindowState> {
+    if win.is_minimized().unwrap_or(false) {
+        return None;
+    }
     let size = win.inner_size().ok()?;
     let pos = win.outer_position().ok()?;
     Some(WindowState {
@@ -716,6 +728,19 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // 兜底：窗口配置为 visible:false，正常流程由前端首帧后调用
+            // show_main_window 显示。若前端加载失败（资源损坏、JS 崩溃、
+            // WebView2 异常），窗口会永远不出现——用户只看到一个在后台运行的进程。
+            // 启动 3 秒后若仍未显示，强制弹出，宁可闪一下也不让应用「看不见」。
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                if let Some(win) = handle.get_webview_window("main") {
+                    if !win.is_visible().unwrap_or(true) {
+                        let _ = win.show();
+                    }
+                }
+            });
             // 恢复上次的窗口尺寸/位置；若上次坐标已不在任何显示器内（如拔掉副屏），
             // 则跳过位置恢复，让窗口按配置居中，避免跑到屏幕外。
             if let Some(state) = load_window_state(app.handle()) {
@@ -755,11 +780,15 @@ pub fn run() {
                     if state.maximized {
                         let _ = win.maximize();
                     }
-                    // 非最大化几何同步进内存缓存，避免启动后未拖动就直接关闭时丢失还原尺寸
-                    if !state.maximized {
-                        if let Ok(mut guard) = RESTORE_GEOMETRY.lock() {
-                            *guard = Some(state);
-                        }
+                    // 文件里的几何按设计始终是「非最大化」时的尺寸，因此无论本次
+                    // 是否最大化启动都要记入内存：否则最大化启动且从未还原过时，
+                    // 关闭时没有可用的还原尺寸，会把全屏尺寸写进文件，下次点
+                    // 「向下还原」就会得到一个铺满屏幕的普通窗口。
+                    if let Ok(mut guard) = RESTORE_GEOMETRY.lock() {
+                        *guard = Some(WindowState {
+                            maximized: false,
+                            ..state
+                        });
                     }
                 }
             }

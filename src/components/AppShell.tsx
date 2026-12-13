@@ -221,7 +221,7 @@ export function AppShell({
         )}
       </div>
 
-      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
+      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} onNotify={onNotify} />}
 
       {newButtonGroup && (
         <ButtonEditor

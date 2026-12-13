@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { IconClose, IconExternal, IconInfo, IconRefresh } from "./Icons";
 import { CURRENT_VERSION, checkForUpdate, releasesPageUrl, repoUrl } from "../lib/update";
 import { launchTarget } from "../lib/ipc";
@@ -18,16 +18,31 @@ type CheckState =
   | { kind: "available"; latest: string; url: string }
   | { kind: "failed" };
 
-function openExternal(url: string) {
-  void launchTarget({ kind: "url", target: url });
+function openExternal(
+  url: string,
+  onNotify: (kind: "success" | "error" | "info", text: string) => void,
+) {
+  void launchTarget({ kind: "url", target: url }).then((res) => {
+    if (!res.ok) onNotify("error", res.message);
+  });
 }
 
-export function AboutDialog({ onClose }: { onClose: () => void }) {
+export function AboutDialog({
+  onClose,
+  onNotify,
+}: {
+  onClose: () => void;
+  onNotify: (kind: "success" | "error" | "info", text: string) => void;
+}) {
   const [state, setState] = useState<CheckState>({ kind: "idle" });
+  // 手动检查可能被连点，自动检查也可能尚未返回；只采纳最新一次请求的结果
+  const checkSeqRef = useRef(0);
 
   const runCheck = useCallback(async () => {
+    const seq = ++checkSeqRef.current;
     setState({ kind: "checking" });
     const info = await checkForUpdate();
+    if (seq !== checkSeqRef.current) return;
     if (!info) {
       setState({ kind: "failed" });
       return;
@@ -42,9 +57,11 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
   // 打开即静默检查一次；卸载后不再 setState
   useEffect(() => {
     let alive = true;
+    const seq = ++checkSeqRef.current;
     void (async () => {
       const info = await checkForUpdate();
-      if (!alive || !info) return; // 自动检查失败保持 idle，不与手动检查的失败态混淆
+      // 手动检查已发起时以它为准，避免较慢的首检覆盖新结果
+      if (!alive || !info || seq !== checkSeqRef.current) return; // 自动检查失败保持 idle，不与手动检查的失败态混淆
       setState(
         info.available
           ? { kind: "available", latest: info.latest, url: info.url }
@@ -105,12 +122,16 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="about-links">
-            <button className="about-link" onClick={() => openExternal(repoUrl)} type="button">
+            <button
+              className="about-link"
+              onClick={() => openExternal(repoUrl, onNotify)}
+              type="button"
+            >
               源码仓库 <IconExternal size={12} />
             </button>
             <button
               className="about-link"
-              onClick={() => openExternal(releasesPageUrl)}
+              onClick={() => openExternal(releasesPageUrl, onNotify)}
               type="button"
             >
               版本发布 <IconExternal size={12} />
@@ -128,7 +149,7 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
                 发现新版本 {state.latest}
                 <button
                   className="about-link inline"
-                  onClick={() => openExternal(state.url)}
+                  onClick={() => openExternal(state.url, onNotify)}
                   type="button"
                 >
                   前往下载 <IconExternal size={11} />

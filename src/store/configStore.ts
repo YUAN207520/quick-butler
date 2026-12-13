@@ -163,6 +163,15 @@ export const useConfigStore = create<ConfigState>()(
               s.config = config;
               s.loaded = true;
             });
+          } catch (e) {
+            // loadConfig 内部对磁盘/缓存都有兜底，走到这里说明是意料之外的错误。
+            // 必须放行界面：否则 loaded 永远为 false，会一直停在「正在加载配置…」，
+            // 且首帧显示窗口的调用可能永远等不到，用户看到的是一个空窗口。
+            console.error("加载配置失败，使用默认配置继续", e);
+            set((s) => {
+              s.config = createDefaultConfig();
+              s.loaded = true;
+            });
           } finally {
             // 失败也要清空，允许后续重试；成功后 loaded 会挡住新的调用
             initPromise = null;

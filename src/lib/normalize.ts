@@ -1,12 +1,18 @@
 import {
+  DEFAULT_DESIGNER,
+  GROUP_ROWS,
+  MAX_BUTTON_LABEL_LEN,
+  MAX_BUTTON_NOTE_LEN,
+  MAX_DESIGNER_LEN,
+  MAX_GROUP_TITLE_LEN,
   MAX_MULTI_ITEMS,
-  groupCapacity,
   isPlaceholder,
   type AppConfig,
   type ShortcutButton,
   type ShortcutGroup,
 } from "../types/config";
 import { makeId } from "./id";
+import { clampArgsForLaunch, clampWorkDir } from "./args";
 
 /**
  * 把配置收敛到合法范围：
@@ -14,6 +20,7 @@ import { makeId } from "./id";
  * - 分组 id / 按钮 id 去重（重复 id 会导致 React key 冲突与操作错位）
  * - 超级按钮成员数截断到 MAX_MULTI_ITEMS（点击时会并发打开全部成员，
  *   外部导入的配置可能远超上限，必须在此兜底）
+ * - 文本字段长度与空值收敛（schema 只做类型校验，长度限制在此统一执行）
  *
  * 无任何改动时返回原对象：调用方可用引用比较判断「是否需要落盘」，
  * 同时避免无谓的新引用触发下游重渲染。
@@ -26,6 +33,15 @@ export function normalizeConfig(config: AppConfig): AppConfig {
   const buttonIds = new Set<string>();
   let changed = false;
 
+  // 署名：空值回填默认，超长截断（与界面输入上限一致）
+  let designer = config.designer;
+  const trimmedDesigner = designer.trim();
+  const nextDesigner = (trimmedDesigner || DEFAULT_DESIGNER).slice(0, MAX_DESIGNER_LEN);
+  if (nextDesigner !== designer) {
+    designer = nextDesigner;
+    changed = true;
+  }
+
   const groups: ShortcutGroup[] = config.groups.map((group) => {
     let gid = group.id;
     if (groupIds.has(gid)) {
@@ -34,7 +50,14 @@ export function normalizeConfig(config: AppConfig): AppConfig {
     }
     groupIds.add(gid);
 
-    const capacity = groupCapacity(group);
+    // 分组标题：空值给个兜底，超长截断；列数夹到 1~4
+    const trimmedTitle = group.title.trim();
+    const title = (trimmedTitle || "未命名分组").slice(0, MAX_GROUP_TITLE_LEN);
+    const columns = Math.min(4, Math.max(1, group.columns));
+    const metaChanged = title !== group.title || columns !== group.columns;
+    if (metaChanged) changed = true;
+
+    const capacity = columns * GROUP_ROWS;
     // 超容量时优先保留真实按钮，其次才是占位符，避免被占位符挤掉用户数据
     let kept = group.buttons;
     if (kept.length > capacity) {
@@ -48,10 +71,46 @@ export function normalizeConfig(config: AppConfig): AppConfig {
     // 必须用独立标记判断，才能真正做到「无改动返回原引用」
     let groupChanged = false;
     const buttons: ShortcutButton[] = kept.map((button) => {
-      const normalized =
+      let normalized: ShortcutButton =
         button.items.length > MAX_MULTI_ITEMS
           ? { ...button, items: button.items.slice(0, MAX_MULTI_ITEMS) }
           : button;
+      // 启动参数/工作目录超限会让后端在启动时直接拒绝，界面却显示「已保存」。
+      // 外部导入的配置可能远超上限，与成员数一样在此兜底收敛。
+      const args = clampArgsForLaunch(normalized.args);
+      const workDir =
+        normalized.workDir === undefined ? undefined : clampWorkDir(normalized.workDir);
+      const itemsChanged = normalized.items.some((it) => {
+        const itArgs = clampArgsForLaunch(it.args);
+        const itWorkDir = it.workDir === undefined ? undefined : clampWorkDir(it.workDir);
+        return itArgs !== it.args || itWorkDir !== it.workDir;
+      });
+      if (itemsChanged) {
+        normalized = {
+          ...normalized,
+          items: normalized.items.map((it) => {
+            const itArgs = clampArgsForLaunch(it.args);
+            const itWorkDir = it.workDir === undefined ? undefined : clampWorkDir(it.workDir);
+            if (itArgs === it.args && itWorkDir === it.workDir) return it;
+            return { ...it, args: itArgs, workDir: itWorkDir };
+          }),
+        };
+      }
+      if (args !== normalized.args || workDir !== normalized.workDir) {
+        normalized = { ...normalized, args, workDir };
+      }
+      // 文本字段：label 空值回填、超长截断；note 超长截断。
+      // schema 只校验类型，长度与空值在此统一兜底，避免个别畸形字段
+      // 让整份配置在加载阶段被 safeParse 拒绝（那等于丢掉用户全部按钮）。
+      const trimmedLabel = normalized.label.trim();
+      const label = (trimmedLabel || "未命名按钮").slice(0, MAX_BUTTON_LABEL_LEN);
+      const note =
+        normalized.note === undefined
+          ? undefined
+          : normalized.note.slice(0, MAX_BUTTON_NOTE_LEN) || undefined;
+      if (label !== normalized.label || note !== normalized.note) {
+        normalized = { ...normalized, label, note };
+      }
       if (normalized !== button) {
         groupChanged = true;
         changed = true;
@@ -70,10 +129,10 @@ export function normalizeConfig(config: AppConfig): AppConfig {
 
     // kept !== group.buttons 说明发生了容量截断
     const trimmed = kept !== group.buttons;
-    if (!groupChanged && !trimmed && gid === group.id) return group;
-    return { ...group, id: gid, buttons };
+    if (!groupChanged && !trimmed && !metaChanged && gid === group.id) return group;
+    return { ...group, id: gid, title, columns, buttons };
   });
 
   if (!changed) return config;
-  return { ...config, groups };
+  return { ...config, designer, groups };
 }

@@ -20,7 +20,7 @@ import {
   type ItemDraft,
 } from "./SuperItemsEditor";
 import { probeTarget, launchTarget } from "../lib/ipc";
-import { parseArgs, formatArgs } from "../lib/args";
+import { parseArgs, formatArgs, validateLaunchArgs } from "../lib/args";
 import { useConfigStore } from "../store/configStore";
 
 interface Props {
@@ -149,6 +149,30 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
           note: note.trim() || undefined,
         };
 
+  /** 保存/测试前统一校验参数与工作目录：与后端同一上限，避免「保存成功、运行才报错」 */
+  const checkLaunchLimits = (): boolean => {
+    if (isMultiMode) {
+      for (const it of items) {
+        const d = fromDraft(it);
+        const msg = validateLaunchArgs(d.args, d.workDir);
+        if (msg) {
+          onNotify("error", `目标「${d.target || "未填写"}」：${msg}`);
+          return false;
+        }
+      }
+      return true;
+    }
+    const msg = validateLaunchArgs(
+      kind === "app" ? parseArgs(argsText) : [],
+      kind === "app" ? workDir.trim() || undefined : undefined,
+    );
+    if (msg) {
+      onNotify("error", msg);
+      return false;
+    }
+    return true;
+  };
+
   const handleSave = () => {
     if (!label.trim()) {
       onNotify("error", "请填写按钮名称");
@@ -161,6 +185,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
         return;
       }
     }
+    if (!checkLaunchLimits()) return;
     if (mode === "create") {
       const ok = addButton(groupId, buildPatch(), slotId);
       if (!ok) {
@@ -239,6 +264,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
         onNotify("error", "还没有填写任何目标");
         return;
       }
+      if (!checkLaunchLimits()) return;
       const results = await Promise.all(
         valid.map((it) => {
           const d = fromDraft(it);
@@ -258,6 +284,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     }
     // 与 buildPatch 保持一致：参数与工作目录只对 app 生效，
     // 否则切换类型后残留的旧值会让「测试」验到不会保存的内容
+    if (!checkLaunchLimits()) return;
     const res = await launchTarget({
       kind,
       target,
