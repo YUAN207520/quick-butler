@@ -111,9 +111,9 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
   useEffect(() => setProbe(null), [target, kind, items]);
 
   // 启动参数与工作目录只对 app 类型有意义；
-// 切换到其他类型时清空，避免旧数据残留到配置与导出文件里。
-// 超级按钮固定九彩配色，accent 不参与修改。
-  const buildPatch = (): Partial<ShortcutButton> =>
+  // 切换到其他类型时清空，避免旧数据残留到配置与导出文件里。
+  // 超级按钮固定九彩配色，accent 不参与修改。
+  const buildPatch = (): Omit<ShortcutButton, "id"> =>
     isMultiMode
       ? {
           label: label.trim() || "未命名按钮",
@@ -149,14 +149,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
       }
     }
     if (mode === "create") {
-      const ok = addButton(
-        groupId,
-        {
-          ...emptyButton(),
-          ...buildPatch(),
-        } as Omit<ShortcutButton, "id">,
-        slotId,
-      );
+      const ok = addButton(groupId, buildPatch(), slotId);
       if (!ok) {
         onNotify("error", "该分组已满，请先删除按钮或在分组设置中增加列数");
         return;

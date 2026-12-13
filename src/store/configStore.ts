@@ -90,9 +90,10 @@ export const useConfigStore = create<ConfigState>()(
 
     /** 变更后延迟合并保存，避免频繁写盘。 */
     const scheduleSave = () => {
+      // 先标记「未保存」：即使随后写热备份时进程被杀，关闭流程也能识别有待写改动
+      setSaveState("dirty");
       // 立即同步写一次 localStorage 热备份：即使进程在防抖窗口内被杀，下次启动也能恢复最新改动
       writeConfigCache(get().config);
-      setSaveState("dirty");
       if (saveTimer) clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
         saveTimer = null;

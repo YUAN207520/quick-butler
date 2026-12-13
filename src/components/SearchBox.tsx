@@ -10,6 +10,7 @@ export function SearchBox() {
       <input
         value={query}
         placeholder="搜索按钮名称、目标路径…"
+        aria-label="搜索按钮名称、目标路径"
         spellCheck={false}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {

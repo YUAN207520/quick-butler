@@ -4,6 +4,8 @@
   --pink-panel-2: #fbd4e6;
   --pink-border: #e2a3c2;
   --pink-deep: #d989b3;
+  /* 聚焦态主色：与 --pink-deep 相近，用于输入框/选项的激活描边 */
+  --accent-focus: #d479a6;
   --ink: #24303d;
   --ink-soft: #5a6b7b;
   --paper: #f6f7f8;
@@ -136,6 +138,7 @@ textarea {
 .titlebar-controls {
   display: flex;
   height: 100%;
+  gap: 1px;
 }
 
 .win-btn {
@@ -318,7 +321,7 @@ textarea {
 }
 
 .search-box input:focus {
-  border-color: #d479a6;
+  border-color: var(--accent-focus);
   background: #fff;
   box-shadow: 0 0 0 3px rgba(212, 121, 166, 0.16);
 }
@@ -550,7 +553,7 @@ textarea {
   width: 84px;
   height: 13px;
   padding: 0 3px;
-  border: 1px solid #d479a6;
+  border: 1px solid var(--accent-focus);
   border-radius: 3px;
   outline: none;
   font-size: 10.5px;
@@ -572,6 +575,9 @@ textarea {
 }
 
 .group-body {
+  /* 行数与行距提取为变量：搜索态的行高计算与网格定义保持一致，避免两处失配 */
+  --group-rows: 10;
+  --group-gap: 4px;
   flex: 1 1 auto;
   min-height: 0;
   /* 左右内边距压到最小，让按钮尽量占满分组宽度 */
@@ -579,17 +585,19 @@ textarea {
   display: grid;
   /* 列数由分组配置的 --group-cols 决定（默认 2 列） */
   grid-template-columns: repeat(var(--group-cols, 2), minmax(0, 1fr));
-  /* 行数固定 10 行，按可用高度均分 */
+  /* 行数固定，按可用高度均分 */
   grid-auto-rows: minmax(0, 1fr);
   column-gap: 4px;
-  row-gap: 4px;
+  row-gap: var(--group-gap);
   overflow: hidden;
 }
 
-/* 搜索时行高固定为正常 10 行的高度，不随结果数量拉伸 */
+/* 搜索时行高固定为正常行数的高度，不随结果数量拉伸 */
 .group-body.searching {
-  /* 仅扣除 9 个行间距（9 × 4px）；百分比高度基于内容盒，不含上下内边距 */
-  grid-auto-rows: calc((100% - 36px) / 10);
+  /* 扣除 (行数 - 1) 个行间距；百分比高度基于内容盒，不含上下内边距 */
+  grid-auto-rows: calc(
+    (100% - (var(--group-rows) - 1) * var(--group-gap)) / var(--group-rows)
+  );
   align-content: start;
 }
 
@@ -669,11 +677,6 @@ textarea {
   pointer-events: none;
 }
 
-.shortcut-label {
-  position: relative;
-  z-index: 1;
-}
-
 /* 悬停：只提亮描边与轻微提亮，不位移 */
 .shortcut:hover {
   border-color: #5f6c78;
@@ -704,6 +707,8 @@ textarea {
 }
 
 .shortcut-label {
+  position: relative;
+  z-index: 1;
   display: -webkit-box;
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
@@ -711,12 +716,9 @@ textarea {
   line-height: 1.15;
   font-size: 11px;
   font-weight: 500;
-  word-break: keep-all;
   overflow-wrap: anywhere;
   text-align: center;
   letter-spacing: -0.1px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   max-width: 100%;
 }
 
@@ -1012,7 +1014,7 @@ textarea {
 }
 
 .input:focus {
-  border-color: #d479a6;
+  border-color: var(--accent-focus);
   box-shadow: 0 0 0 3px rgba(212, 121, 166, 0.14);
 }
 
@@ -1071,7 +1073,7 @@ textarea {
 }
 
 .kind-option.active {
-  border-color: #d479a6;
+  border-color: var(--accent-focus);
   background: linear-gradient(180deg, #fdeff6, #fbe2ee);
   color: #a3315e;
   box-shadow: inset 0 0 0 1px rgba(212, 121, 166, 0.35);
@@ -1401,6 +1403,8 @@ textarea {
 .context-menu {
   position: fixed;
   min-width: 92px;
+  max-height: 320px;
+  overflow-y: auto;
   padding: 4px;
   border-radius: 8px;
   border: 1px solid #dcb9cc;
@@ -1484,6 +1488,8 @@ textarea {
   border-radius: 9px;
   font-size: 12.8px;
   line-height: 1.5;
+  /* 超长路径/错误信息必须能换行，否则撑破布局 */
+  overflow-wrap: anywhere;
   display: flex;
   align-items: flex-start;
   gap: 8px;

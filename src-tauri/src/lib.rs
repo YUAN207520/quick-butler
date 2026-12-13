@@ -74,6 +74,25 @@ fn ok(msg: impl Into<String>) -> LaunchResult {
 
 const URL_SCHEMES: [&str; 5] = ["http://", "https://", "mailto:", "tel:", "ftp://"];
 
+/// 启动参数上限：Windows 命令行总长约 32KB，超出会被 CreateProcess 直接拒绝。
+/// 这里提前拦截并给出可读提示，同时避免把超大 Vec 克隆进阻塞线程池。
+const MAX_ARGS: usize = 64;
+const MAX_ARG_LEN: usize = 4096;
+const MAX_WORK_DIR_LEN: usize = 1024;
+
+fn validate_launch_args(req: &LaunchRequest) -> Option<String> {
+    if req.args.len() > MAX_ARGS {
+        return Some(format!("启动参数过多（最多 {MAX_ARGS} 个）"));
+    }
+    if req.args.iter().any(|a| a.len() > MAX_ARG_LEN) {
+        return Some(format!("单个启动参数过长（最多 {MAX_ARG_LEN} 字符）"));
+    }
+    if req.work_dir.as_ref().is_some_and(|d| d.len() > MAX_WORK_DIR_LEN) {
+        return Some(format!("工作目录路径过长（最多 {MAX_WORK_DIR_LEN} 字符）"));
+    }
+    None
+}
+
 fn is_url(raw: &str) -> bool {
     let lower = raw.trim().to_ascii_lowercase();
     URL_SCHEMES.iter().any(|p| lower.starts_with(p))
@@ -160,6 +179,9 @@ fn open_file(app: &AppHandle<impl Runtime>, path: &Path) -> LaunchResult {
 /// 启动目标。异步执行：路径检查与进程创建在慢盘上可能阻塞。
 #[tauri::command]
 async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> LaunchResult {
+    if let Some(msg) = validate_launch_args(&req) {
+        return err(msg);
+    }
     // URL 不做 %VAR% 展开（百分号编码可能被误当成变量），其余类型统一展开占位符
     let target = if req.kind == TargetKind::Url {
         req.target.trim().to_string()
@@ -234,6 +256,9 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
 /// 异步执行：路径存在性检查在网络盘上可能阻塞，避免卡住 UI。
 #[tauri::command]
 async fn probe_target(req: LaunchRequest) -> LaunchResult {
+    if let Some(msg) = validate_launch_args(&req) {
+        return err(msg);
+    }
     // 与 open_target 保持一致：URL 不展开占位符，路径类先展开 ~、%VAR%
     let target = if req.kind == TargetKind::Url {
         req.target.trim().to_string()
@@ -862,9 +887,38 @@ mod tests {
         assert!(validated_config_path(&traversal).is_err());
     }
 
-    #[test]
+#[test]
     fn validated_path_rejects_missing_parent_dir() {
         // 父目录不存在时直接拒绝，避免靠别名/尾随点绕过黑名单
         assert!(validated_config_path("Z:\\no\\such\\dir\\a.json").is_err());
+    }
+
+    #[test]
+    fn launch_args_limits_are_enforced() {
+        let base = LaunchRequest {
+            kind: TargetKind::App,
+            target: "a.exe".into(),
+            args: vec![],
+            work_dir: None,
+        };
+        assert!(validate_launch_args(&base).is_none());
+
+        let too_many = LaunchRequest {
+            args: vec!["x".into(); MAX_ARGS + 1],
+            ..base.clone()
+        };
+        assert!(validate_launch_args(&too_many).is_some());
+
+        let too_long = LaunchRequest {
+            args: vec!["x".repeat(MAX_ARG_LEN + 1)],
+            ..base.clone()
+        };
+        assert!(validate_launch_args(&too_long).is_some());
+
+        let work_dir_long = LaunchRequest {
+            work_dir: Some("x".repeat(MAX_WORK_DIR_LEN + 1)),
+            ..base
+        };
+        assert!(validate_launch_args(&work_dir_long).is_some());
     }
 }

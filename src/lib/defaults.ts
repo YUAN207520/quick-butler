@@ -2,7 +2,7 @@ import type { AppConfig, ShortcutButton, SingleKind, TargetKind } from "../types
 import { makeId } from "./id";
 
 const b = (label: string, kind: TargetKind, target: string): ShortcutButton => ({
-  id: makeId("b"),
+  id: makeId("btn"),
   label,
   kind,
   target,
@@ -16,7 +16,7 @@ const superButton = (
   label: string,
   items: { kind: SingleKind; target: string }[],
 ): ShortcutButton => ({
-  id: makeId("b"),
+  id: makeId("btn"),
   label,
   kind: "multi",
   target: "",

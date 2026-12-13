@@ -1,6 +1,7 @@
 /**
  * 启动参数解析：空格分隔，支持双引号包裹含空格的参数。
  * 例：`--path "C:\My Docs" -v` → ["--path", "C:\\My Docs", "-v"]
+ * 不处理 `\"` 转义（Windows 路径中的反斜杠保持原样更重要）；
  * 未闭合的引号按字面保留其后的全部内容。
  */
 export function parseArgs(raw: string): string[] {
@@ -12,6 +13,7 @@ export function parseArgs(raw: string): string[] {
   for (const ch of raw) {
     if (ch === '"') {
       inQuote = !inQuote;
+      // 引号本身不进入参数，但空引号 "" 也算一个空参数（hasContent 标记）
       hasContent = true;
       continue;
     }

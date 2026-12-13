@@ -255,9 +255,15 @@ export async function importConfigFrom(): Promise<AppConfig | null> {
   });
   if (!picked || typeof picked !== "string") return null;
   const raw = await invoke<string>("read_text_from", { path: picked });
-  const parsed = appConfigSchema.safeParse(JSON.parse(raw));
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new Error("配置文件不是合法的 JSON");
+  }
+  const parsed = appConfigSchema.safeParse(data);
   if (!parsed.success) {
-throw new Error(`配置格式不正确：${parsed.error.issues[0]?.message ?? "未知错误"}`);
+    throw new Error(`配置格式不正确：${parsed.error.issues[0]?.message ?? "未知错误"}`);
   }
   return normalizeConfig(parsed.data);
 }

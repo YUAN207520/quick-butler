@@ -38,8 +38,8 @@ export function ConfirmDialog() {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      // Enter 交给按钮原生行为：全局拦截会与「取消」按钮的激活顺序冲突
       if (e.key === "Escape") finish(false);
-      if (e.key === "Enter") finish(true);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

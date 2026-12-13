@@ -55,6 +55,7 @@ export const Banner = memo(function Banner() {
             if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
           }}
           title="点击可修改设计人署名"
+          aria-label="设计人署名"
         />
       </div>
     </div>

@@ -60,6 +60,8 @@ export function ContextMenuHost() {
     window.addEventListener("blur", close);
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", close);
+    // 打开后把焦点移入菜单，键盘用户可直接上下选择
+    ref.current?.querySelector<HTMLButtonElement>(".context-menu-item:not(:disabled)")?.focus();
     return () => {
       window.removeEventListener("mousedown", close);
       window.removeEventListener("blur", close);
@@ -70,17 +72,40 @@ export function ContextMenuHost() {
 
   if (!open) return null;
 
+  /** 上下键在菜单项间移动焦点，Home/End 跳到首尾。 */
+  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const nodes = Array.from(
+      ref.current?.querySelectorAll<HTMLButtonElement>(".context-menu-item:not(:disabled)") ?? [],
+    );
+    if (nodes.length === 0) return;
+    const idx = nodes.indexOf(document.activeElement as HTMLButtonElement);
+    const next =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? nodes.length - 1
+          : e.key === "ArrowDown"
+            ? (idx + 1) % nodes.length
+            : (idx <= 0 ? nodes.length : idx) - 1;
+    nodes[next].focus();
+  };
+
   return (
     <div
       ref={ref}
       className="context-menu"
+      role="menu"
       style={{ left: pos.x, top: pos.y }}
       onMouseDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={onMenuKeyDown}
     >
       {items.map((item) => (
         <button
           key={item.id}
+          role="menuitem"
           className={`context-menu-item${item.danger ? " danger" : ""}`}
           disabled={item.disabled}
           onClick={() => {
