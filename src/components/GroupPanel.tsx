@@ -208,6 +208,8 @@ export const GroupPanel = memo(function GroupPanel({
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  // 与 ShortcutTile 一致：非编辑模式不提供增删改能力
+                  if (!editing) return;
                   openContextMenu(e.clientX, e.clientY, [
                     {
                       id: "add",
@@ -252,7 +254,8 @@ export const GroupPanel = memo(function GroupPanel({
               canPaste={hasClipboard}
               onDelete={onDelete}
               onDragStart={startDrag}
-              onDragOver={dragOverButton}
+              // 搜索时按钮经过过滤，index 与真实位置不对应，禁止作为落点
+              onDragOver={isSearching ? () => {} : dragOverButton}
               onDragEnd={endDrag}
             />
           );

@@ -20,7 +20,7 @@ interface MenuState {
   hide: () => void;
 }
 
-const useContextMenu = create<MenuState>((set) => ({
+export const useContextMenu = create<MenuState>((set) => ({
   open: false,
   x: 0,
   y: 0,
@@ -43,9 +43,10 @@ export function ContextMenuHost() {
     if (!open || !ref.current) return;
     const rect = ref.current.getBoundingClientRect();
     const pad = 6;
+    // 四个方向都要夹取：仅限制右下时，贴左上角打开会溢出视口
     setPos({
-      x: Math.min(x, window.innerWidth - rect.width - pad),
-      y: Math.min(y, window.innerHeight - rect.height - pad),
+      x: Math.max(pad, Math.min(x, window.innerWidth - rect.width - pad)),
+      y: Math.max(pad, Math.min(y, window.innerHeight - rect.height - pad)),
     });
   }, [open, x, y, items]);
 

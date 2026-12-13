@@ -111,6 +111,8 @@ export const ShortcutTile = memo(function ShortcutTile({
       onClick={() => (editing ? onEdit(groupId, button) : onLaunch(groupId, button))}
       onContextMenu={(e) => {
         e.preventDefault();
+        // 右键菜单属于编辑能力，非编辑模式不得绕过编辑模式入口直接增删改
+        if (!editing) return;
         openContextMenu(e.clientX, e.clientY, menuItems);
       }}
       onKeyDown={(e) => {
@@ -150,11 +152,12 @@ export function BlankTile({
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   if (!fillable) {
-    // 非编辑模式：不显示 +，只保留右键菜单入口
+    // 非编辑模式：不显示 +，仅保留右键菜单入口。
+    // 绑定了右键菜单时不能标记 aria-hidden，否则可交互元素对读屏不可见
     return (
       <div
         className={`shortcut-blank${onContextMenu ? " contextable" : ""}`}
-        aria-hidden="true"
+        aria-hidden={onContextMenu ? undefined : true}
         onContextMenu={onContextMenu}
       />
     );

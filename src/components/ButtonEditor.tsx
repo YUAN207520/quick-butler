@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ACCENT_LABEL,
   TARGET_KIND_LABEL,
@@ -9,6 +9,7 @@ import {
 import { KIND_ICON, IconClose, IconPlus, IconTrash } from "./Icons";
 import { confirmDialog, isConfirmOpen } from "./ConfirmDialog";
 import { probeTarget, launchTarget } from "../lib/ipc";
+import { parseArgs, formatArgs } from "../lib/args";
 import { useConfigStore } from "../store/configStore";
 
 interface Props {
@@ -40,7 +41,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
   const [label, setLabel] = useState(button?.label ?? "");
   const [kind, setKind] = useState<TargetKind>(button?.kind ?? "url");
   const [target, setTarget] = useState(button?.target ?? "");
-  const [argsText, setArgsText] = useState((button?.args ?? []).join(" "));
+  const [argsText, setArgsText] = useState(formatArgs(button?.args ?? []));
   const [workDir, setWorkDir] = useState(button?.workDir ?? "");
   const [accent, setAccent] = useState<Accent>(button?.accent ?? "default");
   const [note, setNote] = useState(button?.note ?? "");
@@ -53,7 +54,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
       label !== base.label ||
       kind !== base.kind ||
       target !== base.target ||
-      argsText !== (base.args ?? []).join(" ") ||
+      argsText !== formatArgs(base.args ?? []) ||
       workDir !== (base.workDir ?? "") ||
       accent !== base.accent ||
       note !== (base.note ?? "")
@@ -63,15 +64,14 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
   // 目标变化后清掉旧的校验结果
   useEffect(() => setProbe(null), [target, kind]);
 
+  // 启动参数与工作目录只对 app 类型有意义；
+// 切换到其他类型时清空，避免旧数据残留到配置与导出文件里
   const buildPatch = (): Partial<ShortcutButton> => ({
     label: label.trim() || "未命名按钮",
     kind,
     target: target.trim(),
-    args: argsText
-      .split(/\s+/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-    workDir: workDir.trim() || undefined,
+    args: kind === "app" ? parseArgs(argsText) : [],
+    workDir: kind === "app" ? (workDir.trim() || undefined) : undefined,
     accent,
     note: note.trim() || undefined,
   });
@@ -121,13 +121,17 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     }
   };
 
+  const probeSeqRef = useRef(0);
+
   const handleProbe = async () => {
+    const seq = ++probeSeqRef.current;
     setProbing(true);
     try {
       const res = await probeTarget({ kind, target, args: [], workDir });
-      setProbe(res);
+      // 期间用户可能改了目标或重复点击；只接受最新一次请求的结果
+      if (seq === probeSeqRef.current) setProbe(res);
     } finally {
-      setProbing(false);
+      if (seq === probeSeqRef.current) setProbing(false);
     }
   };
 
@@ -135,7 +139,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     const res = await launchTarget({
       kind,
       target,
-      args: argsText.split(/\s+/).filter(Boolean),
+      args: parseArgs(argsText),
       workDir: workDir.trim() || undefined,
     });
     onNotify(res.ok ? "success" : "error", res.message);
@@ -262,14 +266,15 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
           {kind === "app" && (
             <>
               <label className="field">
-                <span className="field-label">启动参数（可选，空格分隔）</span>
+                <span className="field-label">启动参数（可选）</span>
                 <input
                   className="input"
                   value={argsText}
                   spellCheck={false}
-                  placeholder="--profile 默认"
+                  placeholder={'--profile 默认 或用引号包裹空格："C:\\My Docs"'}
                   onChange={(e) => setArgsText(e.target.value)}
                 />
+                <span className="field-hint">空格分隔；参数含空格时用双引号包裹。</span>
               </label>
               <label className="field">
                 <span className="field-label">工作目录（可选）</span>

@@ -7,6 +7,22 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+/// GUI 子系统进程启动控制台程序（如 reg.exe）时会弹一下黑框，
+/// 加上 CREATE_NO_WINDOW 可完全隐藏该窗口。
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// 启动一个不显示控制台窗口的命令。
+fn hidden_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
 /// 按钮目标的类别。前端按类别决定校验与启动方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -92,13 +108,17 @@ fn expand(raw: &str) -> String {
                 Some(end_rel) => {
                     let var = &rest[start + 1..start + 1 + end_rel];
                     expanded.push_str(&rest[..start]);
-                    // 变量不存在时保留原始 %VAR% 文本，避免路径中段被静默清空
-                    match std::env::var(var) {
-                        Ok(v) => expanded.push_str(&v),
-                        Err(_) => {
-                            expanded.push('%');
-                            expanded.push_str(var);
-                            expanded.push('%');
+                    // 空变量名（连续 %%）或变量不存在时保留原始文本，避免路径被静默清空
+                    if var.is_empty() {
+                        expanded.push_str("%%");
+                    } else {
+                        match std::env::var(var) {
+                            Ok(v) => expanded.push_str(&v),
+                            Err(_) => {
+                                expanded.push('%');
+                                expanded.push_str(var);
+                                expanded.push('%');
+                            }
                         }
                     }
                     rest = &rest[start + 1 + end_rel + 1..];
@@ -239,7 +259,9 @@ async fn probe_target(req: LaunchRequest) -> LaunchResult {
                 },
                 TargetKind::File => match require_existing(&target) {
                     Ok(p) if p.is_file() => ok("文件存在"),
-                    Ok(_) => err("该路径不是文件"),
+                    // 与 open_target 对齐：目录会被自动降级为「打开目录」，不算错误
+                    Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
+                    Ok(_) => err("该路径既不是文件也不是目录"),
                     Err(e) => err(e),
                 },
                 TargetKind::App => match require_existing(&target) {
@@ -361,62 +383,72 @@ const AUTOSTART_NAME: &str = "QuickButler";
 /// 查询是否已设置为开机自启动（HKCU Run 项是否存在）。
 #[tauri::command]
 async fn get_autostart() -> Result<bool, String> {
-    let output = Command::new("reg")
-        .args(["query", AUTOSTART_KEY, "/v", AUTOSTART_NAME])
-        .output()
-        .map_err(|e| format!("查询注册表失败：{e}"))?;
-    Ok(output.status.success())
+    tauri::async_runtime::spawn_blocking(|| {
+        let output = hidden_command("reg")
+            .args(["query", AUTOSTART_KEY, "/v", AUTOSTART_NAME])
+            .output()
+            .map_err(|e| format!("查询注册表失败：{e}"))?;
+        Ok(output.status.success())
+    })
+    .await
+    .map_err(|e| format!("查询任务异常：{e}"))?
 }
 
 /// 设置或取消开机自启动。开启时写入当前可执行文件路径。
 #[tauri::command]
 async fn set_autostart(enabled: bool) -> Result<LaunchResult, String> {
-    if enabled {
-        let exe = std::env::current_exe().map_err(|e| format!("无法定位程序路径：{e}"))?;
-        let output = Command::new("reg")
-            .args([
-                "add",
-                AUTOSTART_KEY,
-                "/v",
-                AUTOSTART_NAME,
-                "/t",
-                "REG_SZ",
-                "/d",
-                &format!("\"{}\"", exe.display()),
-                "/f",
-            ])
-            .output()
-            .map_err(|e| format!("写入注册表失败：{e}"))?;
-        if output.status.success() {
-            Ok(ok("已开启开机自启动"))
+    tauri::async_runtime::spawn_blocking(move || {
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| format!("无法定位程序路径：{e}"))?;
+            let output = hidden_command("reg")
+                .args([
+                    "add",
+                    AUTOSTART_KEY,
+                    "/v",
+                    AUTOSTART_NAME,
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &format!("\"{}\"", exe.display()),
+                    "/f",
+                ])
+                .output()
+                .map_err(|e| format!("写入注册表失败：{e}"))?;
+            if output.status.success() {
+                Ok(ok("已开启开机自启动"))
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).to_string())
+            }
         } else {
-            Err(String::from_utf8_lossy(&output.stderr).to_string())
+            let output = hidden_command("reg")
+                .args(["delete", AUTOSTART_KEY, "/v", AUTOSTART_NAME, "/f"])
+                .output()
+                .map_err(|e| format!("删除注册表项失败：{e}"))?;
+            if output.status.success() {
+                Ok(ok("已关闭开机自启动"))
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).to_string())
+            }
         }
-    } else {
-        let output = Command::new("reg")
-            .args(["delete", AUTOSTART_KEY, "/v", AUTOSTART_NAME, "/f"])
-            .output()
-            .map_err(|e| format!("删除注册表项失败：{e}"))?;
-        if output.status.success() {
-            Ok(ok("已关闭开机自启动"))
-        } else {
-            Err(String::from_utf8_lossy(&output.stderr).to_string())
-        }
-    }
+    })
+    .await
+    .map_err(|e| format!("设置任务异常：{e}"))?
 }
 
 /// 在资源管理器中定位并选中当前程序所在的文件夹。
 #[tauri::command]
 async fn open_app_folder() -> LaunchResult {
-    match std::env::current_exe() {
-        Ok(exe) => match Command::new("explorer")
+    match tauri::async_runtime::spawn_blocking(|| {
+        let exe = std::env::current_exe()?;
+        Command::new("explorer")
             .arg(format!("/select,\"{}\"", exe.display()))
             .spawn()
-        {
-            Ok(_) => ok("已打开程序所在文件夹"),
-            Err(e) => err(format!("打开文件夹失败：{e}")),
-        },
-        Err(e) => err(format!("无法定位程序路径：{e}")),
+    })
+    .await
+    {
+        Ok(Ok(_)) => ok("已打开程序所在文件夹"),
+        Ok(Err(e)) => err(format!("打开文件夹失败：{e}")),
+        Err(e) => err(format!("打开任务异常：{e}")),
     }
 }
 
@@ -687,16 +719,16 @@ mod tests {
     #[test]
     fn probe_dir_and_file_mismatch_is_reported() {
         let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-        // 把目录当成文件校验
+        // 目录当成文件校验：与 open_target 的自动降级对齐，视为可用
         let dir_as_file = tauri::async_runtime::block_on(probe_target(LaunchRequest {
             kind: TargetKind::File,
             target: windir.clone(),
             args: vec![],
             work_dir: None,
         }));
-        assert!(!dir_as_file.ok);
+        assert!(dir_as_file.ok);
 
-        // 把文件当目录校验
+        // 把文件当目录校验：仍然是错误
         let file_as_dir = tauri::async_runtime::block_on(probe_target(LaunchRequest {
             kind: TargetKind::Dir,
             target: format!("{windir}\\System32\\notepad.exe"),
@@ -754,6 +786,13 @@ mod tests {
     fn validated_path_accepts_json() {
         assert!(validated_config_path("D:\\backup\\quick-butler.json").is_ok());
         assert!(validated_config_path("C:\\Users\\x\\Desktop\\配置.JSON").is_ok());
+    }
+
+    #[test]
+    fn expand_empty_variable_is_preserved() {
+        // 连续的 %% 不是合法变量引用，应原样保留而不是被吃掉
+        assert_eq!(expand("C:\\a%%b"), "C:\\a%%b");
+        assert_eq!(expand("%%\\x"), "%%\\x");
     }
 
     #[test]

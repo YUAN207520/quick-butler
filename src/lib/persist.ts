@@ -76,6 +76,9 @@ export async function loadConfig(): Promise<AppConfig> {
     config = disk ?? cached ?? createDefaultConfig();
   }
 
+  // 磁盘/缓存里的配置可能被手工改坏（按钮超出容量、id 重复），统一收敛
+  config = normalizeConfig(config);
+
   // 兼容旧版本的默认署名，自动迁移
   if (config.designer === "PTV1") config = { ...config, designer: DEFAULT_DESIGNER };
   writeConfigCache(config);
@@ -98,9 +101,11 @@ export async function exportConfigTo(config: AppConfig): Promise<string | null> 
     filters: [{ name: "JSON 配置", extensions: ["json"] }],
   });
   if (!target) return null;
+  // 用户可能删掉后缀或手输无后缀名；后端只接受 .json，这里统一补齐
+  const finalPath = /\.json$/i.test(target) ? target : `${target}.json`;
   const payload = JSON.stringify({ ...config, version: CONFIG_VERSION }, null, 2);
-  await invoke("write_text_to", { path: target, content: payload });
-  return target;
+  await invoke("write_text_to", { path: finalPath, content: payload });
+  return finalPath;
 }
 
 let importSeq = 0;
@@ -110,12 +115,11 @@ const makeImportId = (prefix: string) =>
     .slice(2, 8)}`;
 
 /**
- * 归一化外部导入的配置：
- * - 按钮数量截断到分组容量（导入文件可能超出网格容量）
+ * 把配置收敛到合法范围：
+ * - 按钮数量截断到分组容量（超出容量的按钮会被网格溢出隐藏，永久不可见）
  * - 分组 id / 按钮 id 去重（重复 id 会导致 React key 冲突与操作错位）
- * - 丢弃文件里的 savedAt，由保存流程重新打时间戳
  */
-function normalizeImported(config: AppConfig): AppConfig {
+function normalizeConfig(config: AppConfig): AppConfig {
   const groupIds = new Set<string>();
   const buttonIds = new Set<string>();
   const groups = config.groups.map((group) => {
@@ -137,7 +141,7 @@ function normalizeImported(config: AppConfig): AppConfig {
 
     return { ...group, id: gid, buttons };
   });
-  return { ...config, groups, savedAt: undefined };
+  return { ...config, groups };
 }
 
 /** 从文件导入配置。 */
@@ -155,5 +159,5 @@ export async function importConfigFrom(): Promise<AppConfig | null> {
   if (!parsed.success) {
     throw new Error(`配置格式不正确：${parsed.error.issues[0]?.message ?? "未知错误"}`);
   }
-  return normalizeImported(parsed.data);
+return normalizeConfig(parsed.data);
 }

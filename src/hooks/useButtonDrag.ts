@@ -28,6 +28,13 @@ const listeners = new Set<() => void>();
 /** 缓存每个按钮的中心点，避免 dragover 每帧触发同步布局 */
 const rectCache = new Map<string, number>();
 
+// 窗口尺寸变化后所有缓存的中心点失效，清空让下次 dragover 重新测量
+if (typeof window !== "undefined") {
+  window.addEventListener("resize", () => rectCache.clear());
+  // 滚动同样会让缓存的中心点整体偏移；scroll 不冒泡，用捕获阶段监听所有滚动容器
+  window.addEventListener("scroll", () => rectCache.clear(), true);
+}
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);

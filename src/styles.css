@@ -49,6 +49,12 @@ select {
   color: inherit;
 }
 
+/* 键盘导航时统一显示焦点环；已单独定义焦点样式的控件会覆盖它 */
+:focus-visible {
+  outline: 2px solid #7aa7d9;
+  outline-offset: 1px;
+}
+
 input,
 textarea {
   user-select: text;
@@ -210,7 +216,7 @@ textarea {
 }
 
 .banner-subtitle {
-  font-size: 7px;
+  font-size: 9px;
   letter-spacing: 1.8px;
   color: #8a5c76;
   opacity: 0.75;
@@ -219,8 +225,8 @@ textarea {
 .banner-designer {
   position: absolute;
   left: 7px;
-  bottom: 1px;
-  font-size: 8.5px;
+  bottom: 2px;
+  font-size: 10px;
   color: #7c4d68;
   display: flex;
   align-items: center;
@@ -235,9 +241,9 @@ textarea {
   border: 1px dashed transparent;
   border-radius: 2px;
   padding: 0 3px;
-  max-width: 90px;
+  max-width: 150px;
   outline: none;
-  font-size: 8.5px;
+  font-size: 10px;
 }
 
 .designer-name:hover,
@@ -253,6 +259,15 @@ textarea {
   align-items: center;
   gap: 6px;
   padding: 6px 10px 4px;
+  /* 窄窗口下编辑模式按钮较多，允许横向收缩而不撑破布局 */
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.toolbar::-webkit-scrollbar {
+  display: none;
 }
 
 .search-box {
@@ -373,7 +388,8 @@ textarea {
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
-  padding: 18px 8px 6px;
+  /* 顶部留白需大于分组标签上探的 15px，避免标签被容器裁切 */
+  padding: 22px 8px 6px;
 }
 
 .groups-grid {
@@ -552,7 +568,8 @@ textarea {
 
 /* 搜索时行高固定为正常 10 行的高度，不随结果数量拉伸 */
 .group-body.searching {
-  grid-auto-rows: calc((100% - 41px) / 10);
+  /* 仅扣除 9 个行间距（9 × 4px）；百分比高度基于内容盒，不含上下内边距 */
+  grid-auto-rows: calc((100% - 36px) / 10);
   align-content: start;
 }
 
@@ -632,8 +649,7 @@ textarea {
   pointer-events: none;
 }
 
-.shortcut-label,
-.shortcut-kind {
+.shortcut-label {
   position: relative;
   z-index: 1;
 }
@@ -682,17 +698,6 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 100%;
-}
-
-.shortcut-kind {
-  flex: 0 0 auto;
-  color: #7b8794;
-  opacity: 0.68;
-  display: grid;
-  place-items: center;
-  transform: scale(0.72);
-  margin-left: -2px;
-  margin-right: -2px;
 }
 
 /* 强调色按钮：只覆写配色变量，立体/按压结构继承 .shortcut */
@@ -797,17 +802,6 @@ textarea {
   filter: brightness(0.82);
 }
 
-.shortcut.accent-green .shortcut-kind,
-.shortcut.accent-blue .shortcut-kind,
-.shortcut.accent-orange .shortcut-kind,
-.shortcut.accent-purple .shortcut-kind,
-.shortcut.accent-red .shortcut-kind,
-.shortcut.accent-pink .shortcut-kind,
-.shortcut.accent-cyan .shortcut-kind {
-  color: rgba(255, 255, 255, 0.9);
-  opacity: 0.85;
-}
-
 /* 编辑模式下的按钮 */
 .shortcut.editing {
   cursor: grab;
@@ -815,12 +809,6 @@ textarea {
 
 .shortcut.dragging {
   opacity: 0.35;
-}
-
-.shortcut.drop-target {
-  box-shadow:
-    inset 0 0 0 2px #4a90d9,
-    0 2px 6px rgba(80, 80, 90, 0.22);
 }
 
 /* ============ 拖拽插入指示 ============ */
@@ -967,38 +955,7 @@ textarea {
   color: #2f7d4f;
 }
 
-/* 分段选择按钮组（分组列数等） */
-.seg-row {
-  display: flex;
-  gap: 4px;
-}
-
-.seg-btn {
-  flex: 1;
-  height: 26px;
-  border: 1px solid #ddc2d1;
-  border-radius: 6px;
-  background: #fff;
-  color: #7a5c6b;
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 0.14s, border-color 0.14s, color 0.14s;
-}
-
-.seg-btn:hover {
-  border-color: #d79cba;
-}
-
-.seg-btn.active {
-  border-color: #c2618f;
-  background: #f6dbe8;
-  color: #8c3f65;
-  font-weight: 600;
-}
-
-.input,
-.textarea,
-.select {
+.input {
   width: 100%;
   border: 1px solid #ddc2d1;
   border-radius: 6px;
@@ -1009,19 +966,9 @@ textarea {
   transition: border-color 0.14s, box-shadow 0.14s;
 }
 
-.input:focus,
-.textarea:focus,
-.select:focus {
+.input:focus {
   border-color: #d479a6;
   box-shadow: 0 0 0 3px rgba(212, 121, 166, 0.14);
-}
-
-.textarea {
-  resize: vertical;
-  min-height: 58px;
-  font-family: "Consolas", "Cascadia Mono", monospace;
-  font-size: 12px;
-  line-height: 1.55;
 }
 
 .target-row {
@@ -1407,17 +1354,6 @@ textarea {
 
 /* ============ 响应式 ============ */
 @media (max-width: 1340px) {
-  .banner {
-    height: 70px;
-  }
-  .banner-art {
-    flex-basis: 96px;
-  }
-  .banner-art img,
-  .banner-art svg {
-    width: 84px;
-    height: 62px;
-  }
   .shortcut {
     font-size: 11px;
   }

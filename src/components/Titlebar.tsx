@@ -49,15 +49,12 @@ export function Titlebar() {
     }
     void win.close();
   }, [win]);
-  const onDoubleClick = () => void win.toggleMaximize();
 
   return (
     <header className="titlebar">
-      <div
-        className="titlebar-drag"
-        data-tauri-drag-region
-        onDoubleClick={onDoubleClick}
-      >
+      {/* 双击最大化由 data-tauri-drag-region 内置处理；
+          再绑 onDoubleClick 会与内置行为叠加成两次 toggle，等于失效 */}
+      <div className="titlebar-drag" data-tauri-drag-region>
         <div className="titlebar-logo">快</div>
         <span className="titlebar-title">快捷管家</span>
       </div>

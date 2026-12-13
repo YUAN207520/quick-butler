@@ -14,6 +14,7 @@ import {
 } from "./Icons";
 import { useConfigStore, useEditStore, useSearchStore } from "../store/configStore";
 import { ButtonEditor } from "./ButtonEditor";
+import { useContextMenu } from "./ContextMenu";
 import { getAutostart, openAppFolder, setAutostart } from "../lib/ipc";
 
 /** 待新增按钮的目标：分组与可选的空位 */
@@ -58,6 +59,8 @@ export function AppShell({
     if (editing) return;
     closeEditor();
     setNewButtonGroup(null);
+    // 已展开的右键菜单同样属于编辑态，一并收起
+    useContextMenu.getState().hide();
   }, [editing, closeEditor, setNewButtonGroup]);
 
   /** 开机自启动状态：进入编辑模式时重新查询 */
@@ -195,6 +198,9 @@ export function AppShell({
 
       {newButtonGroup && (
         <ButtonEditor
+          // key 必须随目标变化：否则切换到另一个空位时组件实例复用，
+          // useState 只在首次挂载初始化，会残留上一个按钮的表单内容
+          key={`create-${newButtonGroup.groupId}-${newButtonGroup.slotId ?? "auto"}`}
           mode="create"
           groupId={newButtonGroup.groupId}
           slotId={newButtonGroup.slotId}
@@ -205,6 +211,7 @@ export function AppShell({
 
       {editingButtonId && editingGroupId && editingButton && (
         <ButtonEditor
+          key={`edit-${editingGroupId}-${editingButton.id}`}
           mode="edit"
           groupId={editingGroupId}
           button={editingButton}

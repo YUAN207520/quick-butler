@@ -84,7 +84,8 @@ export const groupCapacity = (group: ShortcutGroup): number =>
 export const appConfigSchema = z.object({
   version: z.literal(1),
   designer: z.string().max(60).default("Zheng Zhongping"),
-  groups: z.array(groupSchema),
+  /** 至少保留一个分组：空配置会让主界面无任何可操作区域，用户无法自行恢复 */
+  groups: z.array(groupSchema).min(1),
   /** 最后一次写入时间戳（毫秒）。用于在磁盘文件与 localStorage 热备份之间选择较新者；
    *  可选字段，兼容旧版本数据。 */
   savedAt: z.number().int().nonnegative().optional(),

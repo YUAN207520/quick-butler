@@ -156,6 +156,9 @@ export const useConfigStore = create<ConfigState>()(
       clipboard: null,
 
       init: async () => {
+        // StrictMode 下 effect 会执行两次，且在配置加载完成前可能重复触发；
+        // 已加载则直接返回，避免并发 loadConfig 与重复写回
+        if (get().loaded) return;
         const config = await loadConfig();
         set((s) => {
           s.config = config;
@@ -288,11 +291,21 @@ export const useConfigStore = create<ConfigState>()(
           if (fromGroupId !== toGroupId) {
             // 源位置留空，避免后续按钮整体前移
             fromG.buttons.splice(idx, 0, createPlaceholder(makeId("ph")));
-            const slot = toG.buttons.findIndex((b) => isPlaceholder(b));
-            if (slot >= 0) {
-              toG.buttons[slot] = { ...btn, placeholder: undefined };
+            // 优先按用户拖拽的落点位置插入；只有落点非法时才回填第一个空位。
+            // （此前总是回填第一个空白占位，导致拖到第 5 格却跑到第 1 格）
+            const target = Math.max(0, Math.min(index, toG.buttons.length));
+            const at = toG.buttons[target];
+            if (at && isPlaceholder(at)) {
+              toG.buttons[target] = { ...btn, placeholder: undefined };
+            } else if (toG.buttons.length >= groupCapacity(toG)) {
+              // 落点被占用且已满：回填第一个空位，仍无则放弃（不应发生，前置已校验）
+              const slot = toG.buttons.findIndex((b) => isPlaceholder(b));
+              if (slot >= 0) {
+                toG.buttons[slot] = { ...btn, placeholder: undefined };
+              } else {
+                toG.buttons.splice(target, 0, btn);
+              }
             } else {
-              const target = Math.max(0, Math.min(index, toG.buttons.length));
               toG.buttons.splice(target, 0, btn);
             }
           } else {
