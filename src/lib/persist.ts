@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { appConfigSchema, CONFIG_VERSION, DEFAULT_DESIGNER, type AppConfig } from "../types/config";
 import { createDefaultConfig } from "./defaults";
-import { migrateClearDefaults } from "./migrations";
 import { normalizeConfig } from "./normalize";
 
 const CACHE_KEY = "quick-butler:config-cache";
@@ -44,14 +43,11 @@ export function writeConfigCache(config: AppConfig): void {
 }
 
 /**
- * 配置后处理管线：收敛非法数据 + 执行一次性迁移 + 兼容旧署名。
+ * 配置后处理管线：收敛非法数据 + 兼容旧署名。
  * 启动加载与文件导入共用，保证两条入口得到相同的最终形态。
  */
 function postProcessConfig(input: AppConfig): AppConfig {
   let config = normalizeConfig(input);
-  // 一次性迁移：清空旧版本内置的示例按钮（保留分组结构）
-  const migration = migrateClearDefaults(config);
-  config = migration.config;
   // 兼容旧版本的默认署名，自动迁移
   if (config.designer === "PTV1") config = { ...config, designer: DEFAULT_DESIGNER };
   return config;
@@ -95,12 +91,12 @@ export async function loadConfig(): Promise<AppConfig> {
   }
 
   // 磁盘/缓存里的配置可能被手工改坏（按钮超出容量、id 重复），统一收敛；
-  // 同时执行一次性迁移与旧署名兼容（与文件导入共用同一条管线）
+  // 同时兼容旧版本的默认署名（与文件导入共用同一条管线）
   const processed = postProcessConfig(config);
   const migrated = processed.groups !== config.groups || processed.designer !== config.designer;
   config = processed;
 
-  // 迁移改写了配置：立即落盘，避免下次启动又要在磁盘与缓存之间做取舍
+  // 收敛/兼容改写了配置：立即落盘，避免下次启动又要在磁盘与缓存之间做取舍
   if (migrated) {
     try {
       await saveConfig(config);

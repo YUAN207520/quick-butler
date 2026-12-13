@@ -4,9 +4,18 @@ import { Banner } from "./Banner";
 import { GroupPanel } from "./GroupPanel";
 import { SearchBox } from "./SearchBox";
 import { Titlebar } from "./Titlebar";
-import { IconCheck, IconDownload, IconEdit, IconFolderOpen, IconPower, IconUpload } from "./Icons";
+import {
+  IconCheck,
+  IconDownload,
+  IconEdit,
+  IconFolderOpen,
+  IconInfo,
+  IconPower,
+  IconUpload,
+} from "./Icons";
 import { useConfigStore, useEditStore, useSearchStore } from "../store/configStore";
 import { ButtonEditor } from "./ButtonEditor";
+import { AboutDialog } from "./AboutDialog";
 import { useContextMenu } from "./ContextMenu";
 import { getAutostart, openAppFolder, setAutostart } from "../lib/ipc";
 
@@ -58,6 +67,7 @@ export function AppShell({
 
   /** 开机自启动状态：进入编辑模式时重新查询 */
   const [autostart, setAutostartState] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   useEffect(() => {
     if (!editing) return;
     // 快速反复进出编辑模式时，先发的请求可能后返回并覆盖较新结果，
@@ -170,6 +180,15 @@ export function AppShell({
         )}
 
         <button
+          className="tool-btn"
+          onClick={() => setAboutOpen(true)}
+          title="关于快捷管家：版本信息、开源说明与更新检查"
+        >
+          <IconInfo size={13} />
+          关于
+        </button>
+
+        <button
           className={`tool-btn${editing ? " active" : ""}`}
           onClick={toggle}
           title={editing ? "完成编辑" : "进入编辑模式"}
@@ -201,6 +220,8 @@ export function AppShell({
           <div className="empty-hint">正在加载配置…</div>
         )}
       </div>
+
+      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
 
       {newButtonGroup && (
         <ButtonEditor

@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { normalizeConfig } from "../lib/normalize";
-import { MIGRATION_CLEAR_DEFAULTS, migrateClearDefaults } from "../lib/migrations";
-import { createDefaultConfig } from "../lib/defaults";
 import {
   GROUP_ROWS,
   MAX_MULTI_ITEMS,
@@ -112,62 +110,5 @@ describe("normalizeConfig", () => {
     };
     const out = normalizeConfig(configOf([group("g1", [multi], 2)]));
     expect(out.groups[0]!.buttons[0]).toBe(multi);
-  });
-});
-
-describe("migrateClearDefaults", () => {
-  it("已执行过迁移则原样返回同一对象", () => {
-    const config: AppConfig = {
-      ...configOf([group("g1", [button("a")])]),
-      migrations: [MIGRATION_CLEAR_DEFAULTS],
-    };
-    const out = migrateClearDefaults(config);
-    expect(out.changed).toBe(false);
-    expect(out.config).toBe(config);
-  });
-
-  it("清空所有分组的按钮但保留分组结构与列数", () => {
-    const config = configOf([
-      group("g1", [button("a"), button("b")], 2),
-      group("g2", [button("c")], 3),
-    ]);
-    const out = migrateClearDefaults(config);
-    expect(out.changed).toBe(true);
-    expect(out.config.groups).toHaveLength(2);
-    expect(out.config.groups[0]!.buttons).toEqual([]);
-    expect(out.config.groups[1]!.buttons).toEqual([]);
-    // 分组 id、标题、列数必须原样保留，否则用户要重新调结构
-    expect(out.config.groups[0]!.id).toBe("g1");
-    expect(out.config.groups[0]!.columns).toBe(2);
-    expect(out.config.groups[1]!.columns).toBe(3);
-  });
-
-  it("用户自己添加的按钮也会被清空（已确认的破坏性行为）", () => {
-    const config = configOf([group("g1", [button("mine", "我的自制按钮")])]);
-    const out = migrateClearDefaults(config);
-    expect(out.config.groups[0]!.buttons).toHaveLength(0);
-  });
-
-  it("已经是空分组时保持引用不变但仍记录迁移 id", () => {
-    const empty = group("g1", []);
-    const out = migrateClearDefaults(configOf([empty]));
-    expect(out.changed).toBe(false);
-    // 无按钮可清时分组引用不变，避免无意义的重建
-    expect(out.config.groups[0]).toBe(empty);
-    expect(out.config.migrations).toContain(MIGRATION_CLEAR_DEFAULTS);
-  });
-
-  it("默认配置本身已是空按钮，重复执行迁移不再改动", () => {
-    const defaults = createDefaultConfig();
-    expect(defaults.groups.every((g) => g.buttons.length === 0)).toBe(true);
-    // 默认配置已写入迁移 id，直接跳过
-    const out = migrateClearDefaults(defaults);
-    expect(out.changed).toBe(false);
-    expect(out.config).toBe(defaults);
-  });
-
-  it("无任何分组可清空时也记录迁移标记", () => {
-    const out = migrateClearDefaults(configOf([group("unknown", [])]));
-    expect(out.config.migrations).toContain(MIGRATION_CLEAR_DEFAULTS);
   });
 });

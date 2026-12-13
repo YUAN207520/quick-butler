@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "description": "快捷管家 · 超级快捷键合集 — 一键跳转网页 / 本地路径 / 电脑应用",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

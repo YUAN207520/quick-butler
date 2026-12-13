@@ -177,6 +177,32 @@ export const IconCheckCircle = ({ size = 15, className }: IconProps) => (
   </svg>
 );
 
+/** 关于：圆圈里的 i */
+export const IconInfo = ({ size = 16, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5.5" />
+    <circle cx="12" cy="7.6" r="0.9" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+/** 检查更新：环形箭头 */
+export const IconRefresh = ({ size = 16, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M20 12a8 8 0 1 1-2.4-5.7" />
+    <path d="M20 4v4.5h-4.5" />
+  </svg>
+);
+
+/** 外链：方框 + 右上箭头，表示会跳到浏览器 */
+export const IconExternal = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M14 4h6v6" />
+    <path d="M20 4 11 13" />
+    <path d="M18 14.5V19a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 19V8a1.5 1.5 0 0 1 1.5-1.5H10" />
+  </svg>
+);
+
 export const KIND_ICON = {
   url: IconGlobe,
   dir: IconFolder,
