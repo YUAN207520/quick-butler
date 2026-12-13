@@ -2,8 +2,15 @@
 
 一键打开网页、本地路径与电脑应用的粉白主题快捷启动面板。
 
-基于 **Tauri 2 + React 19 + TypeScript + Vite** 构建，安装包约 10 MB，
-运行时使用系统 WebView2，内存占用远低于 Electron。
+基于 **Tauri 2 + React 19 + TypeScript + Vite** 构建，安装包仅约 **1.5 MB**，
+运行时复用系统 WebView2，内存占用远低于 Electron。
+
+[**⬇ 下载最新版本**](https://github.com/YUAN207520/quick-butler/releases/latest) ·
+[功能](#功能) ·
+[安装](#安装使用) ·
+[常见问题](#常见问题)
+
+> 系统要求：Windows 10 / 11（x64）。Win11 已自带 WebView2，安装即用，全程无需联网。
 
 ---
 
@@ -27,7 +34,43 @@
 
 ---
 
-## 环境要求
+## 安装使用
+
+### 直接安装（推荐）
+
+1. 打开 [Releases](https://github.com/YUAN207520/quick-butler/releases/latest) 页面
+2. 下载 `quick-butler_x.y.z_x64-setup.exe`
+3. 双击安装 —— **当前用户安装，无需管理员权限**，界面为简体中文
+
+### 首次启动
+
+默认界面为空白格子。点击工具栏的 **编辑模式**，再点任意空白格即可添加按钮：
+
+| 目标类型 | 填写方式 | 示例 |
+|---|---|---|
+| 网页 | `http(s)://` / `mailto:` / `tel:` 链接 | `https://www.baidu.com/` |
+| 本地目录 | 绝对路径，支持环境变量 | `%USERPROFILE%\Documents` |
+| 本地文件 | 绝对路径 | `D:\资料\说明.docx` |
+| 电脑应用 | 可执行文件路径，可带参数与工作目录 | `C:\Windows\System32\notepad.exe` |
+
+「超级按钮」可以把多个目标合并到一次点击，适合开工时一键打开整套工具。
+
+### 注意事项
+
+- **SmartScreen 提示**：安装包未做代码签名，首次运行 Windows 可能提示「未知发布者」，
+  点「更多信息 → 仍要运行」即可
+- **Windows 10**：若系统未安装 WebView2，安装器会自动联网下载微软官方运行时
+- **完全离线环境**：请预先安装
+  [WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+- **升级**：新版本直接覆盖安装，配置保存在 `%APPDATA%` 下，不受影响
+
+---
+
+## 开发
+
+以下内容面向开发者。普通用户只需看上面的[安装使用](#安装使用)。
+
+### 环境要求
 
 - **Node.js** ≥ 20
 - **Rust** ≥ 1.77（GNU 工具链 + MinGW-w64 工具链）
@@ -49,7 +92,7 @@ GitHub CLI 为官方免安装 zip，解压于 `D:\Tools\gh`，删除该目录即
 
 ---
 
-## 开发运行
+### 开发运行
 
 ```bash
 npm install
@@ -58,7 +101,7 @@ npm run tauri dev
 
 首次运行会编译 Rust 依赖（约 3–5 分钟），之后增量编译只需数秒。
 
-## 质量检查
+### 质量检查
 
 提交前建议跑一遍，CI 会执行同样的检查：
 
@@ -73,7 +116,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test            # Rust 单元测试
 ```
 
-## 构建安装包
+### 构建安装包
 
 ```bash
 npm run tauri build
@@ -86,7 +129,7 @@ npm run tauri build
 
 > 构建产物输出到 `src-tauri/target/`，该目录已被 `.gitignore` 忽略，不进仓库。
 
-## 发布版本
+### 发布版本
 
 发布流程：改版本号 → 提交 → 打 tag → 推送 → 建 Release 并上传安装包。
 
@@ -118,7 +161,7 @@ gh release create vX.Y.Z "src-tauri/target/release/bundle/nsis/快捷管家_X.Y.
   --title "快捷管家 vX.Y.Z" --notes-file RELEASE_NOTES.md
 ```
 
-### 本机环境要点
+#### 本机环境要点
 
 **gh CLI**：官方免安装 zip，位于 `D:\Tools\gh\bin\gh.exe`，`PATH` 已配置。
 认证走 `GH_TOKEN` 用户级环境变量，而非 `gh auth login`——现有 OAuth token
@@ -157,7 +200,7 @@ cp "src-tauri/target/release/bundle/nsis/快捷管家_X.Y.Z_x64-setup.exe" \
 
 ---
 
-## 目录结构
+### 目录结构
 
 ```
 quick-butler/
@@ -189,7 +232,7 @@ quick-butler/
 
 ---
 
-## 按钮配置格式
+### 按钮配置格式
 
 配置文件为 JSON，示例：
 
