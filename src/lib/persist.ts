@@ -62,6 +62,8 @@ export async function loadConfig(): Promise<AppConfig> {
   }
 
   let config: AppConfig;
+  /** 是否已经通过 saveConfig 落盘（它会同时刷新磁盘与缓存的时间戳） */
+  let persisted = false;
   if (disk && cached) {
     const cachedNewer = (cached.savedAt ?? 0) > (disk.savedAt ?? 0);
     config = cachedNewer ? cached : disk;
@@ -69,6 +71,7 @@ export async function loadConfig(): Promise<AppConfig> {
       // 热备份更新（上次可能在防抖窗口内退出）：回写磁盘让两份收敛
       try {
         await saveConfig(config);
+        persisted = true;
       } catch (e) {
         console.warn("恢复热备份到磁盘失败", e);
       }
@@ -85,15 +88,20 @@ export async function loadConfig(): Promise<AppConfig> {
 
   // 兼容旧版本的默认署名，自动迁移
   if (config.designer === "PTV1") config = { ...config, designer: DEFAULT_DESIGNER };
-  writeConfigCache(config);
+
   // 迁移改写了配置：立即落盘，避免下次启动又要在磁盘与缓存之间做取舍
   if (migration.changed) {
     try {
       await saveConfig(config);
+      persisted = true;
     } catch (e) {
       console.warn("保存迁移后的配置失败", e);
     }
   }
+  // 未落盘时让缓存镜像当前配置，但必须沿用原时间戳（writeCacheRaw 而非
+  // writeConfigCache）：给缓存重新打戳会让它凭空「变新」，导致用户手改
+  // shortcuts.json 后，下次启动因缓存更新而丢弃磁盘上的修改。
+  if (!persisted) writeCacheRaw(config);
   return config;
 }
 

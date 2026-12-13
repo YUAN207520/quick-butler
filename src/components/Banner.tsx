@@ -40,6 +40,8 @@ export const Banner = memo(function Banner() {
           className="designer-name"
           value={draft}
           spellCheck={false}
+          // 与 store 的 60 字符上限一致：否则输入框显示的内容会与已保存内容不符
+          maxLength={60}
           onFocus={() => {
             editingRef.current = true;
           }}
