@@ -12,12 +12,13 @@
 | 能力 | 说明 |
 |---|---|
 | **四类跳转目标** | 网页链接 / 本地目录 / 本地文件 / 电脑应用（可带启动参数与工作目录） |
+| **超级按钮** | 一个按钮同时打开多个链接 / 路径 / 应用，固定九彩渐变配色 |
 | **内置可视化编辑器** | 应用内增删改按钮、分组，拖拽排序与跨分组移动，无需改代码 |
 | **环境变量** | 目标路径支持 `%USERPROFILE%`、`%WINDIR%`、`%USERNAME%`、`~` |
 | **配置持久化** | 自动保存到 `%APPDATA%\com.ptv1.quickbutler\shortcuts.json`，防抖 + 原子写入 |
 | **导入 / 导出** | JSON 配置可导入导出，便于团队共享按钮布局 |
 | **实时校验** | 编辑时可校验目标是否合法/存在，也可直接试运行 |
-| **搜索过滤** | 按名称、目标路径、备注模糊搜索 |
+| **搜索过滤** | 按名称、目标路径、备注模糊搜索（超级按钮的成员目标也参与匹配） |
 | **自定义窗口** | 无边框窗口 + 自绘标题栏，支持拖拽、双击最大化 |
 
 ---
@@ -100,11 +101,12 @@ quick-butler/
 ```json
 {
   "version": 1,
-  "designer": "PTV1",
+  "designer": "Zheng Zhongping",
   "groups": [
     {
       "id": "group_test",
       "title": "测试工具",
+      "columns": 2,
       "buttons": [
         {
           "id": "btn_1",
@@ -114,6 +116,18 @@ quick-butler/
           "args": [],
           "accent": "default",
           "note": "高通刷机工具"
+        },
+        {
+          "id": "btn_2",
+          "label": "超级资料",
+          "kind": "multi",
+          "target": "",
+          "items": [
+            { "kind": "dir", "target": "%USERPROFILE%\\Pictures" },
+            { "kind": "dir", "target": "%USERPROFILE%\\Documents" },
+            { "kind": "url", "target": "https://www.baidu.com/" }
+          ],
+          "accent": "rainbow"
         }
       ]
     }
@@ -129,8 +143,12 @@ quick-butler/
 | `dir` | 本地目录 | 资源管理器 |
 | `file` | 本地文件 | 系统默认关联程序 |
 | `app` | 可执行程序 | 直接创建进程，支持 `args` 与 `workDir` |
+| `multi` | 超级按钮 | 依次打开 `items` 中的全部目标，固定九彩配色 |
 
-`accent` 可选：`default` `green` `blue` `orange` `purple` `red` `pink` `cyan`。
+`accent` 可选：`default` `green` `blue` `orange` `purple` `red` `pink` `cyan`
+（`rainbow` 为超级按钮专用，不可自行指定）。
+
+每个分组 `columns` 为列数（1~4），行数固定 10 行，容量 = 列数 × 10。
 
 ---
 
@@ -154,4 +172,5 @@ A：Tauri 无法直接提权。可在 `kind: app` 的目标改为
 若需要 UAC 提权请右键程序手动以管理员身份运行一次并勾选「始终」。
 
 **Q：配置文件在哪？**
-A：`%APPDATA%\com.ptv1.quickbutler\shortcuts.json`，旁边还有 `shortcuts.backup.json`。
+A：`%APPDATA%\com.ptv1.quickbutler\shortcuts.json`（同目录下 `window-state.json` 保存窗口位置与大小）。
+另有 localStorage 热备份，用于覆盖「防抖期间强制退出」的极端情况。

@@ -14,6 +14,7 @@ export function SearchBox() {
         spellCheck={false}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
           if (e.key === "Escape") setQuery("");
         }}
       />

@@ -158,6 +158,8 @@ export const GroupPanel = memo(function GroupPanel({
             onChange={(e) => setTitleDraft(e.target.value)}
             onBlur={commitTitle}
             onKeyDown={(e) => {
+              // 输入法组合中的 Enter 是候选词上屏，不提交重命名
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 commitTitle();

@@ -158,7 +158,13 @@ fn expand(raw: &str) -> String {
 
 /// 用资源管理器打开目录。
 fn reveal_dir(path: &Path) -> LaunchResult {
-    match Command::new("explorer").arg(path).spawn() {
+    let mut cmd = Command::new("explorer");
+    // 同 open_app_folder：explorer 需要原始命令行，否则含空格的路径会被转义坏掉
+    #[cfg(windows)]
+    cmd.raw_arg(format!("\"{}\"", path.display()));
+    #[cfg(not(windows))]
+    cmd.arg(path);
+    match cmd.spawn() {
         // explorer.exe 常以非零码退出，这里只关心能否启动
         Ok(_) => ok(format!("已打开目录 {}", path.display())),
         Err(e) => err(format!("打开目录失败：{e}")),
@@ -509,9 +515,14 @@ async fn set_autostart(enabled: bool) -> Result<LaunchResult, String> {
 async fn open_app_folder() -> LaunchResult {
     match tauri::async_runtime::spawn_blocking(|| {
         let exe = std::env::current_exe()?;
-        Command::new("explorer")
-            .arg(format!("/select,\"{}\"", exe.display()))
-            .spawn()
+        let mut cmd = Command::new("explorer");
+        // explorer.exe 不按 CommandLineToArgvW 规则解析引号，
+        // Rust 的 .arg() 会额外转义导致 /select 开关失效，必须传原始命令行
+        #[cfg(windows)]
+        cmd.raw_arg(format!("/select,\"{}\"", exe.display()));
+        #[cfg(not(windows))]
+        cmd.arg(format!("/select,\"{}\"", exe.display()));
+        cmd.spawn()
     })
     .await
     {

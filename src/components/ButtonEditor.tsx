@@ -298,9 +298,16 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
   return (
     <>
       <div className="drawer-backdrop" onClick={() => void requestClose()} />
-      <aside className="drawer" role="dialog" aria-label="按钮编辑器">
+      <aside
+        className="drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="button-editor-title"
+      >
         <div className="drawer-header">
-          <span className="drawer-title">{mode === "create" ? "新增按钮" : "编辑按钮"}</span>
+          <span className="drawer-title" id="button-editor-title">
+            {mode === "create" ? "新增按钮" : "编辑按钮"}
+          </span>
           <button className="drawer-close" onClick={() => void requestClose()} title="关闭">
             <IconClose size={13} />
           </button>

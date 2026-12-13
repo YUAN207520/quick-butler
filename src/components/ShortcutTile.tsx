@@ -126,6 +126,8 @@ export const ShortcutTile = memo(function ShortcutTile({
         openContextMenu(e.clientX, e.clientY, menuItems);
       }}
       onKeyDown={(e) => {
+        // 输入法组合期间的 Enter/Space 属于候选词上屏，不应触发启动
+        if (e.nativeEvent.isComposing) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           if (editing) onEdit(groupId, button);

@@ -44,7 +44,7 @@ export default function App() {
   }, []);
 
   const handleLaunch = useCallback(
-    async (groupId: string, button: ShortcutButton) => {
+    async (_groupId: string, button: ShortcutButton) => {
       // 超级按钮：逐个打开成员目标，任一失败都汇报，不因一个失败中断其余
       if (button.kind === "multi") {
         const valid = button.items.filter((it) => it.target.trim());
@@ -85,7 +85,6 @@ export default function App() {
         workDir: button.workDir,
       });
       (res.ok ? success : error)(res.message);
-      void groupId;
     },
     [success, error],
   );

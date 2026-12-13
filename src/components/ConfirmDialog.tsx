@@ -68,10 +68,12 @@ export function ConfirmDialog() {
           {detail && <p className="confirm-detail">{detail}</p>}
         </div>
         <div className="confirm-footer">
-          <button className="tool-btn" onClick={() => finish(false)}>
+          {/* 默认焦点落在「取消」上：确认框只用于删除/丢弃修改等不可逆操作，
+              误按 Enter 不应该直接执行 */}
+          <button className="tool-btn" onClick={() => finish(false)} autoFocus>
             取消
           </button>
-          <button className="tool-btn primary" onClick={() => finish(true)} autoFocus>
+          <button className="tool-btn primary" onClick={() => finish(true)}>
             确定
           </button>
         </div>

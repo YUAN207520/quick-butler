@@ -7,8 +7,8 @@ export interface ToastItem {
   text: string;
 }
 
-/** 单条提示的显示时长：3 秒足够读完，又不至于长时间遮挡界面 */
-const TOAST_DURATION_MS = 3000;
+/** 单条提示的显示时长：1.5 秒足够读完短提示，避免遮挡界面 */
+const TOAST_DURATION_MS = 1500;
 
 export function ToastStack({ items }: { items: ToastItem[] }) {
   return (
@@ -41,14 +41,15 @@ export function useToasts() {
   // 组件卸载时清理所有计时器，避免长期运行下的定时器泄漏
   const push = useCallback((kind: ToastItem["kind"], text: string) => {
     const id = idRef.current++;
-    setItems((prev) => [...prev.slice(-3), { id, kind, text }]);
-    const timer = setTimeout(
-      () => {
-        timersRef.current.delete(id);
-        setItems((prev) => prev.filter((x) => x.id !== id));
-      },
-      TOAST_DURATION_MS,
-    );
+    // 只保留最新一条：连续操作时不应堆叠出多条提示
+    setItems([{ id, kind, text }]);
+    // 清理上一条的计时器，改为从新提示开始重新计时
+    timersRef.current.forEach((t) => clearTimeout(t));
+    timersRef.current.clear();
+    const timer = setTimeout(() => {
+      timersRef.current.delete(id);
+      setItems((prev) => prev.filter((x) => x.id !== id));
+    }, TOAST_DURATION_MS);
     timersRef.current.set(id, timer);
   }, []);
 

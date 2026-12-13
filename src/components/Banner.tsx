@@ -52,6 +52,7 @@ export const Banner = memo(function Banner() {
             if (next !== designer) renameDesigner(next);
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
           }}
           title="点击可修改设计人署名"
