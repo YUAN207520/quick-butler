@@ -126,7 +126,7 @@ export default function App() {
   // 全局快捷键：Ctrl+E 切换编辑模式由标题栏按钮承担。
   // 抽屉的 Escape 关闭由 ButtonEditor 自行处理（需走未保存二次确认），此处不再拦截。
 
-return (
+  return (
     <>
       <AppShell
         onLaunch={handleLaunch}

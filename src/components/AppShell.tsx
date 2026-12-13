@@ -106,13 +106,20 @@ export function AppShell({
     [setNewButtonGroup],
   );
 
-  /** 分组按「列数」比例分配宽度，保证各分组内按钮宽度一致。 */
-  const gridStyle = useMemo(() => {
-    const weights = config.groups.map((g) => Math.max(1, g.columns));
-    return {
-      gridTemplateColumns: weights.map((w) => `minmax(0, ${w}fr)`).join(" "),
-    };
-  }, [config.groups]);
+  /** 分组按「列数」比例分配宽度，保证各分组内按钮宽度一致。
+   * 依赖列数而非 groups 引用：按钮增删改不触发网格样式重算。 */
+  const columnsKey = config.groups
+    .map((g) => Math.max(1, g.columns))
+    .join(",");
+  const gridStyle = useMemo(
+    () => ({
+      gridTemplateColumns: columnsKey
+        .split(",")
+        .map((w) => `minmax(0, ${w}fr)`)
+        .join(" "),
+    }),
+    [columnsKey],
+  );
 
   const editingButton = useMemo(() => {
     if (!editingButtonId || !editingGroupId) return undefined;

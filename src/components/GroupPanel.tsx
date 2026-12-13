@@ -19,6 +19,9 @@ interface Props {
   onNotify: (kind: "success" | "error" | "info", text: string) => void;
 }
 
+/** 搜索时禁止作为落点（保持稳定引用，避免破坏 memo） */
+const noopDragOver = () => {};
+
 /**
  * 分组面板：列数由 group.columns 决定，行数固定 GROUP_ROWS。
  * 未填满的位置渲染空白按钮，保持网格整齐。
@@ -79,7 +82,9 @@ export const GroupPanel = memo(function GroupPanel({
         !isPlaceholder(b) &&
         (b.label.toLowerCase().includes(q) ||
           b.target.toLowerCase().includes(q) ||
-          (b.note ?? "").toLowerCase().includes(q)),
+          (b.note ?? "").toLowerCase().includes(q) ||
+          // 超级按钮的成员目标也要参与搜索，否则搜路径找不到它
+          b.items.some((it) => it.target.toLowerCase().includes(q))),
     );
   }, [group.buttons, query]);
 
@@ -255,7 +260,7 @@ export const GroupPanel = memo(function GroupPanel({
               onDelete={onDelete}
               onDragStart={startDrag}
               // 搜索时按钮经过过滤，index 与真实位置不对应，禁止作为落点
-              onDragOver={isSearching ? () => {} : dragOverButton}
+              onDragOver={isSearching ? noopDragOver : dragOverButton}
               onDragEnd={endDrag}
             />
           );

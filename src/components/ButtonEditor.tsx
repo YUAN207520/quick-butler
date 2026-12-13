@@ -92,8 +92,13 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
 
   const dirty = useMemo(() => {
     const base = button ?? emptyButton();
-    const baseItems = (base.items ?? []).map((it) => JSON.stringify(fromDraft(toDraft(it))));
-    const curItems = items.map((it) => JSON.stringify(fromDraft(it)));
+    // 只比较影响保存结果的字段序列，避免整对象深比较
+    const serialize = (it: MultiItem) => {
+      const d = fromDraft({ ...it, argsText: formatArgs(it.args ?? []) });
+      return [d.kind, d.target, d.args.join("\u0000"), d.workDir ?? ""].join("\u0001");
+    };
+    const baseItems = (base.items ?? []).map(serialize);
+    const curItems = items.map(serialize);
     return (
       label !== base.label ||
       kind !== base.kind ||
@@ -102,8 +107,8 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
       workDir !== (base.workDir ?? "") ||
       accent !== base.accent ||
       note !== (base.note ?? "") ||
-      (baseItems.length !== curItems.length ||
-        baseItems.some((v, i) => v !== curItems[i]))
+      baseItems.length !== curItems.length ||
+      baseItems.some((v, i) => v !== curItems[i])
     );
   }, [label, kind, target, argsText, workDir, accent, note, items, button]);
 
@@ -207,7 +212,13 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     const seq = ++probeSeqRef.current;
     setProbing(true);
     try {
-      const res = await probeTarget({ kind, target, args: [], workDir });
+      // 与真正启动时一致：带上当前填写的参数与工作目录参与校验
+      const res = await probeTarget({
+        kind,
+        target,
+        args: kind === "app" ? parseArgs(argsText) : [],
+        workDir: kind === "app" ? workDir.trim() || undefined : undefined,
+      });
       // 期间用户可能改了目标或重复点击；只接受最新一次请求的结果
       if (seq === probeSeqRef.current) setProbe(res);
     } finally {
@@ -329,42 +340,42 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
           </div>
 
           {!isMultiMode && (
-          <div className="field">
-            <span className="field-label">
-              {kind === "url" ? "网页地址" : kind === "dir" ? "目录路径" : kind === "file" ? "文件路径" : "程序路径"}
-            </span>
-            <div className="target-row">
-              <input
-                className="input"
-                value={target}
-                spellCheck={false}
-                placeholder={
-                  kind === "url"
-                    ? "https://example.com"
-                    : kind === "dir"
-                      ? "%USERPROFILE%\\Documents 或 D:\\Projects"
-                      : kind === "file"
-                        ? "C:\\path\\to\\file.xlsx"
-                        : "C:\\Program Files\\App\\app.exe"
-                }
-                onChange={(e) => setTarget(e.target.value)}
-              />
-              {canPick && (
-                <button className="pick-btn" type="button" onClick={handlePick}>
-                  浏览
-                </button>
+            <div className="field">
+              <span className="field-label">
+                {kind === "url" ? "网页地址" : kind === "dir" ? "目录路径" : kind === "file" ? "文件路径" : "程序路径"}
+              </span>
+              <div className="target-row">
+                <input
+                  className="input"
+                  value={target}
+                  spellCheck={false}
+                  placeholder={
+                    kind === "url"
+                      ? "https://example.com"
+                      : kind === "dir"
+                        ? "%USERPROFILE%\\Documents 或 D:\\Projects"
+                        : kind === "file"
+                          ? "C:\\path\\to\\file.xlsx"
+                          : "C:\\Program Files\\App\\app.exe"
+                  }
+                  onChange={(e) => setTarget(e.target.value)}
+                />
+                {canPick && (
+                  <button className="pick-btn" type="button" onClick={handlePick}>
+                    浏览
+                  </button>
+                )}
+              </div>
+              <span className="field-hint">
+                支持 %USERPROFILE%、%WINDIR%、%USERNAME% 等环境变量。
+              </span>
+              {probe && (
+                <span className={`field-hint ${probe.ok ? "ok" : "error"}`}>
+                  {probe.ok ? "✓ " : "✕ "}
+                  {probe.message}
+                </span>
               )}
             </div>
-            <span className="field-hint">
-              支持 %USERPROFILE%、%WINDIR%、%USERNAME% 等环境变量。
-            </span>
-            {probe && (
-              <span className={`field-hint ${probe.ok ? "ok" : "error"}`}>
-                {probe.ok ? "✓ " : "✕ "}
-                {probe.message}
-              </span>
-            )}
-          </div>
           )}
 
           {kind === "app" && (

@@ -305,13 +305,18 @@ async fn probe_target(req: LaunchRequest) -> LaunchResult {
     }
 }
 
-fn config_file(app: &AppHandle<impl Runtime>) -> Result<PathBuf, String> {
+/// 配置目录（不存在时创建）。配置与窗口状态都落在同一目录下。
+fn app_data_dir(app: &AppHandle<impl Runtime>) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_config_dir()
         .map_err(|e| format!("无法定位配置目录：{e}"))?;
     fs::create_dir_all(&dir).map_err(|e| format!("无法创建配置目录：{e}"))?;
-    Ok(dir.join("shortcuts.json"))
+    Ok(dir)
+}
+
+fn config_file(app: &AppHandle<impl Runtime>) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join("shortcuts.json"))
 }
 
 /// 读取配置原文。返回 None 表示首次运行。
@@ -540,9 +545,7 @@ struct WindowState {
 }
 
 fn window_state_file(app: &AppHandle<impl Runtime>) -> Option<PathBuf> {
-    let dir = app.path().app_config_dir().ok()?;
-    let _ = fs::create_dir_all(&dir);
-    Some(dir.join("window-state.json"))
+    Some(app_data_dir(app).ok()?.join("window-state.json"))
 }
 
 fn load_window_state(app: &AppHandle<impl Runtime>) -> Option<WindowState> {

@@ -108,6 +108,8 @@ export const ShortcutTile = memo(function ShortcutTile({
         .join(" ") + dropClass}
       role="button"
       tabIndex={0}
+      // 读屏播报简洁名称；完整信息（目标/备注）由 title 承载
+      aria-label={`${button.label}${button.kind === "multi" ? "（超级按钮）" : ""}`}
       title={
         editing
           ? `编辑：${button.label}`

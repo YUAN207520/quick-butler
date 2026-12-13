@@ -161,8 +161,10 @@ export const useConfigStore = create<ConfigState>()(
       },
 
       renameDesigner: (name) => {
+        const next = name.slice(0, 60);
+        if (get().config.designer === next) return;
         set((s) => {
-          s.config.designer = name.slice(0, 60);
+          s.config.designer = next;
         });
         scheduleSave();
       },
@@ -170,6 +172,8 @@ export const useConfigStore = create<ConfigState>()(
       renameGroup: (groupId, title) => {
         const next = title.trim().slice(0, 24);
         if (!next) return;
+        const current = get().config.groups.find((x) => x.id === groupId);
+        if (!current || current.title === next) return;
         set((s) => {
           const g = s.config.groups.find((x) => x.id === groupId);
           if (g) g.title = next;
@@ -201,12 +205,17 @@ export const useConfigStore = create<ConfigState>()(
       },
 
       updateButton: (groupId, buttonId, patch) => {
+        let updated = false;
         set((s) => {
           const g = s.config.groups.find((x) => x.id === groupId);
           const b = g?.buttons.find((x) => x.id === buttonId);
-          if (b) Object.assign(b, patch);
+          if (b) {
+            Object.assign(b, patch);
+            updated = true;
+          }
         });
-        scheduleSave();
+        // 目标不存在时不落盘，避免无意义的磁盘写入
+        if (updated) scheduleSave();
       },
 
       copyButton: (groupId, buttonId) => {
@@ -314,14 +323,14 @@ export const useConfigStore = create<ConfigState>()(
         return moved;
       },
 
-      setConfig: (config) => {
+setConfig: (config) => {
         set((s) => {
           s.config = config;
         });
         scheduleSave();
       },
 
-flushPendingSave,
+      flushPendingSave,
     };
   }),
 );

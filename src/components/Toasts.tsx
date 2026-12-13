@@ -7,6 +7,9 @@ export interface ToastItem {
   text: string;
 }
 
+/** 单条提示的显示时长：3 秒足够读完，又不至于长时间遮挡界面 */
+const TOAST_DURATION_MS = 3000;
+
 export function ToastStack({ items }: { items: ToastItem[] }) {
   return (
     <div className="toast-layer">
@@ -36,32 +39,20 @@ export function useToasts() {
   const idRef = useRef(1);
 
   // 组件卸载时清理所有计时器，避免长期运行下的定时器泄漏
-  const timerApi = useMemo(
-    () => ({
-      set(id: number, fn: () => void, ms: number) {
-        timersRef.current.set(id, setTimeout(fn, ms));
+  const push = useCallback((kind: ToastItem["kind"], text: string) => {
+    const id = idRef.current++;
+    setItems((prev) => [...prev.slice(-3), { id, kind, text }]);
+    const timer = setTimeout(
+      () => {
+        timersRef.current.delete(id);
+        setItems((prev) => prev.filter((x) => x.id !== id));
       },
-    }),
-    [],
-  );
+      TOAST_DURATION_MS,
+    );
+    timersRef.current.set(id, timer);
+  }, []);
 
-  const push = useCallback(
-    (kind: ToastItem["kind"], text: string) => {
-      const id = idRef.current++;
-      setItems((prev) => [...prev.slice(-3), { id, kind, text }]);
-      timerApi.set(
-        id,
-        () => {
-          timersRef.current.delete(id);
-          setItems((prev) => prev.filter((x) => x.id !== id));
-        },
-        kind === "error" ? 5200 : 3000,
-      );
-    },
-    [timerApi],
-  );
-
-const callbacks = useMemo(
+  const callbacks = useMemo(
     () => ({
       notify: push,
       success: (text: string) => push("success", text),
@@ -80,5 +71,5 @@ const callbacks = useMemo(
     };
   }, []);
 
-return useMemo(() => ({ items, ...callbacks }), [items, callbacks]);
+  return useMemo(() => ({ items, ...callbacks }), [items, callbacks]);
 }
