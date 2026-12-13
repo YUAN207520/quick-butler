@@ -35,10 +35,13 @@ Windows GNU 工具链需要 `cargo`、`rustc`、`dlltool` 等在 PATH 中。本�
 |---|---|
 | `CARGO_HOME` | `D:\Tools\rust\cargo` |
 | `RUSTUP_HOME` | `D:\Tools\rust\rustup` |
-| `PATH` 追加 | `D:\Tools\rust\cargo\bin`、`D:\Tools\w64devkit\w64devkit\bin` |
+| `PATH` 追加 | `D:\Tools\rust\cargo\bin`、`D:\Tools\w64devkit\w64devkit\bin`、`D:\Tools\gh\bin` |
+| `GH_TOKEN` | GitHub 发布用 OAuth token（见「发布版本」） |
 
 以上均为用户级环境变量，配置后新开终端即可直接 `npm run bundle`，无需手动 export。
 `dlltool` 缺失时会在 `parking_lot_core` 编译阶段报 `program not found`。
+
+GitHub CLI 为官方免安装 zip，解压于 `D:\Tools\gh`，删除该目录即可卸载。
 
 ---
 
@@ -75,9 +78,74 @@ npm run tauri build
 产物位置：
 
 - 可执行文件：`src-tauri/target/release/quick-butler.exe`
-- NSIS 安装包：`src-tauri/target/release/bundle/nsis/快捷管家_0.1.0_x64-setup.exe`
+- NSIS 安装包：`src-tauri/target/release/bundle/nsis/快捷管家_1.0.0_x64-setup.exe`
 
 > 构建产物输出到 `src-tauri/target/`，该目录已被 `.gitignore` 忽略，不进仓库。
+
+## 发布版本
+
+发布流程：改版本号 → 提交 → 打 tag → 推送 → 建 Release 并上传安装包。
+
+**1. 同步版本号（三处必须一致）**
+
+```bash
+# package.json、src-tauri/tauri.conf.json、src-tauri/Cargo.toml
+# 安装包文件名取自 tauri.conf.json 的 version
+```
+
+**2. 打包并提交**
+
+```bash
+npm run bundle
+git add -A && git commit -m "chore: 发布 vX.Y.Z"
+git tag -a vX.Y.Z -m "vX.Y.Z"
+```
+
+**3. 推送代码与 tag**
+
+```bash
+git push origin master && git push origin vX.Y.Z
+```
+
+**4. 用 gh 发布**
+
+```bash
+gh release create vX.Y.Z "src-tauri/target/release/bundle/nsis/快捷管家_X.Y.Z_x64-setup.exe" \
+  --title "快捷管家 vX.Y.Z" --notes-file RELEASE_NOTES.md
+```
+
+### 本机环境要点
+
+**gh CLI**：官方免安装 zip，位于 `D:\Tools\gh\bin\gh.exe`，`PATH` 已配置。
+认证走 `GH_TOKEN` 用户级环境变量，而非 `gh auth login`——现有 OAuth token
+只含 `gist` / `repo` / `workflow`，缺少 gh 登录强制校验的 `read:org`，
+通过环境变量注入可绕过该校验，命令功能不受影响。
+
+**DNS 污染**：本机内网 DNS 对 `github.com` 返回不可达 IP（实测
+`20.247.166.64` 连不上，真实 GitHub `20.205.243.166` 可达），表现为
+`git push` 报 `Failed to connect to github.com:443 after N ms` 或
+`expected flush after ref listing`。绕过方式：
+
+```bash
+# 临时指定 IP
+git -c http.curloptResolve=github.com:443:20.205.243.166 push origin master
+
+# 或写入仓库配置（GitHub 会轮换 IP，长期可能失效）
+git config http.curloptResolve "github.com:443:20.205.243.166"
+```
+
+`api.github.com` 与 `uploads.github.com` 不受污染影响，`gh` 的 API 调用正常。
+
+**附件命名**：GitHub Releases 会截断非 ASCII 文件名（`快捷管家_1.0.0_x64-setup.exe`
+被存成 `_1.0.0_x64-setup.exe`）。上传前先复制为 ASCII 名：
+
+```bash
+cp "src-tauri/target/release/bundle/nsis/快捷管家_X.Y.Z_x64-setup.exe" \
+   "$TEMP/quick-butler_X.Y.Z_x64-setup.exe"
+```
+
+**仓库可见性**：仓库当前为 **private**，Release 与安装包仅本账号可见；
+对外分发前需将仓库改为 public，或另行传递安装包。
 
 ---
 
