@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { appConfigSchema, CONFIG_VERSION, DEFAULT_DESIGNER, type AppConfig } from "../types/config";
 import { createDefaultConfig } from "./defaults";
-import { migrateSuperButtons } from "./migrations";
+import { migrateClearDefaults } from "./migrations";
 import { normalizeConfig } from "./normalize";
 
 const CACHE_KEY = "quick-butler:config-cache";
@@ -49,8 +49,8 @@ export function writeConfigCache(config: AppConfig): void {
  */
 function postProcessConfig(input: AppConfig): AppConfig {
   let config = normalizeConfig(input);
-  // 一次性迁移：把内置默认分组最后一行升级为超级按钮
-  const migration = migrateSuperButtons(config);
+  // 一次性迁移：清空旧版本内置的示例按钮（保留分组结构）
+  const migration = migrateClearDefaults(config);
   config = migration.config;
   // 兼容旧版本的默认署名，自动迁移
   if (config.designer === "PTV1") config = { ...config, designer: DEFAULT_DESIGNER };

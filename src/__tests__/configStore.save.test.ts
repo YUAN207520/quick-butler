@@ -47,15 +47,24 @@ afterEach(() => {
 
 const state = () => useConfigStore.getState();
 const firstGroupId = () => state().config.groups[0]!.id;
-const firstButtonId = () => state().config.groups[0]!.buttons[0]!.id;
 
 /**
  * 触发一次真实的配置变更。
- * 默认配置的 4 个分组全部填满，addButton 会因无空位返回 false，
- * 因此用 updateButton 修改已有按钮的 label——这条路径不受容量影响。
+ * 默认配置自 v1.0.0 起按钮为空，因此先在首个分组新增一个按钮，
+ * 再用 updateButton 改名——两条路径都会走 scheduleSave，效果等价。
  */
-const triggerChange = (label: string) =>
-  state().updateButton(firstGroupId(), firstButtonId(), { label });
+const triggerChange = (label: string) => {
+  state().addButton(firstGroupId(), {
+    label: "初始",
+    kind: "url",
+    target: "https://example.com/",
+    args: [],
+    items: [],
+    accent: "default",
+  });
+  const buttonId = state().config.groups[0]!.buttons[0]!.id;
+  state().updateButton(firstGroupId(), buttonId, { label });
+};
 
 describe("scheduleSave 的即时效果", () => {
   it("变更后立即标记为 dirty", () => {
@@ -102,9 +111,11 @@ describe("防抖与串行落盘", () => {
   });
 
   it("落盘内容是最新配置，包含全部三次变更", async () => {
-    state().updateButton(firstGroupId(), firstButtonId(), { label: "标签A" });
-    state().updateButton(firstGroupId(), firstButtonId(), { note: "备注B" });
-    state().updateButton(firstGroupId(), firstButtonId(), { target: "https://标的三.example/" });
+    triggerChange("初始");
+    const buttonId = state().config.groups[0]!.buttons[0]!.id;
+    state().updateButton(firstGroupId(), buttonId, { label: "标签A" });
+    state().updateButton(firstGroupId(), buttonId, { note: "备注B" });
+    state().updateButton(firstGroupId(), buttonId, { target: "https://标的三.example/" });
     await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
 
     const payload = invokeMock.mock.calls[0]![1] as { content: string };
