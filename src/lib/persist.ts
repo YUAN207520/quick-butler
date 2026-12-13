@@ -44,6 +44,20 @@ export function writeConfigCache(config: AppConfig): void {
 }
 
 /**
+ * 配置后处理管线：收敛非法数据 + 执行一次性迁移 + 兼容旧署名。
+ * 启动加载与文件导入共用，保证两条入口得到相同的最终形态。
+ */
+function postProcessConfig(input: AppConfig): AppConfig {
+  let config = normalizeConfig(input);
+  // 一次性迁移：把内置默认分组最后一行升级为超级按钮
+  const migration = migrateSuperButtons(config);
+  config = migration.config;
+  // 兼容旧版本的默认署名，自动迁移
+  if (config.designer === "PTV1") config = { ...config, designer: DEFAULT_DESIGNER };
+  return config;
+}
+
+/**
  * 读取用户配置。优先级：磁盘文件与 localStorage 热备份中较新的一份。
  * 热备份能覆盖「在 400ms 防抖窗口内退出进程」导致磁盘尚未更新的情况。
  */
@@ -80,17 +94,14 @@ export async function loadConfig(): Promise<AppConfig> {
     config = disk ?? cached ?? createDefaultConfig();
   }
 
-  // 磁盘/缓存里的配置可能被手工改坏（按钮超出容量、id 重复），统一收敛
-  config = normalizeConfig(config);
-  // 一次性迁移：把内置默认分组最后一行升级为超级按钮
-  const migration = migrateSuperButtons(config);
-  config = migration.config;
-
-  // 兼容旧版本的默认署名，自动迁移
-  if (config.designer === "PTV1") config = { ...config, designer: DEFAULT_DESIGNER };
+  // 磁盘/缓存里的配置可能被手工改坏（按钮超出容量、id 重复），统一收敛；
+  // 同时执行一次性迁移与旧署名兼容（与文件导入共用同一条管线）
+  const processed = postProcessConfig(config);
+  const migrated = processed.groups !== config.groups || processed.designer !== config.designer;
+  config = processed;
 
   // 迁移改写了配置：立即落盘，避免下次启动又要在磁盘与缓存之间做取舍
-  if (migration.changed) {
+  if (migrated) {
     try {
       await saveConfig(config);
       persisted = true;
@@ -130,6 +141,8 @@ export async function exportConfigTo(config: AppConfig): Promise<string | null> 
 
 /**
  * 从文件导入配置。
+ * 与启动加载走同一条后处理管线（normalize + 迁移 + 署名兼容），
+ * 否则旧版本导出的文件导入后要等下次重启才被迁移，界面状态与文件内容不一致。
  */
 export async function importConfigFrom(): Promise<AppConfig | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
@@ -151,5 +164,5 @@ export async function importConfigFrom(): Promise<AppConfig | null> {
   if (!parsed.success) {
     throw new Error(`配置格式不正确：${parsed.error.issues[0]?.message ?? "未知错误"}`);
   }
-  return normalizeConfig(parsed.data);
+  return postProcessConfig(parsed.data);
 }

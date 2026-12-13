@@ -1,4 +1,6 @@
 import type { AppConfig, ShortcutButton, SingleKind, TargetKind } from "../types/config";
+import { DEFAULT_DESIGNER } from "../types/config";
+import { MIGRATION_SUPER_BUTTONS } from "./migrations";
 import { makeId } from "./id";
 
 const b = (label: string, kind: TargetKind, target: string): ShortcutButton => ({
@@ -38,8 +40,8 @@ const superButton = (
  */
 export const createDefaultConfig = (): AppConfig => ({
   version: 1,
-  designer: "Zheng Zhongping",
-  migrations: ["2026-12-super-buttons"],
+  designer: DEFAULT_DESIGNER,
+  migrations: [MIGRATION_SUPER_BUTTONS],
   groups: [
     {
       id: "group_life",

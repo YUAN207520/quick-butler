@@ -49,6 +49,13 @@ export const IconBolt = ({ size = 18, className }: IconProps) => (
   </svg>
 );
 
+/** 试运行：播放三角，与「新增」的加号区分开 */
+export const IconPlay = ({ size = 16, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M7 4.5v15l12-7.5z" />
+  </svg>
+);
+
 export const IconSearch = ({ size = 16, className }: IconProps) => (
   <svg {...base(size)} className={className}>
     <circle cx="11" cy="11" r="7" />

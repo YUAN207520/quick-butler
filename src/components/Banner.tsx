@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { useConfigStore } from "../store/configStore";
-import { DEFAULT_DESIGNER } from "../types/config";
+import { DEFAULT_DESIGNER, MAX_DESIGNER_LEN } from "../types/config";
 
 /** 顶部「超级快捷键合集」横幅 + 设计者署名。 */
 export const Banner = memo(function Banner() {
@@ -40,8 +40,8 @@ export const Banner = memo(function Banner() {
           className="designer-name"
           value={draft}
           spellCheck={false}
-          // 与 store 的 60 字符上限一致：否则输入框显示的内容会与已保存内容不符
-          maxLength={60}
+          // 与 store 的截断上限共用同一常量，避免界面输入与保存内容不符
+          maxLength={MAX_DESIGNER_LEN}
           onFocus={() => {
             editingRef.current = true;
           }}

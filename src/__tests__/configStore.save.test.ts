@@ -185,3 +185,21 @@ describe("无变更时不写盘", () => {
     expect(state().saveState).toBe("idle");
   });
 });
+
+describe("init 防重复加载", () => {
+  it("StrictMode 双调用只触发一次 load_config", async () => {
+    // 两次并发 init：第二次必须复用第一次的 in-flight promise
+    await Promise.all([state().init(), state().init()]);
+
+    const loadCalls = invokeMock.mock.calls.filter((c) => c[0] === "load_config");
+    expect(loadCalls).toHaveLength(1);
+    expect(state().loaded).toBe(true);
+  });
+
+  it("加载完成后再次调用不再读取配置", async () => {
+    await state().init();
+    await state().init();
+
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "load_config")).toHaveLength(1);
+  });
+});

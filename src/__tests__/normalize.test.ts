@@ -97,6 +97,12 @@ describe("normalizeConfig", () => {
     expect(out.groups[0]!.buttons[0]!.items[0]!.target).toBe("https://example.com/0");
   });
 
+  it("无需收敛时返回原对象引用", () => {
+    // persist 用引用比较判断是否需要落盘：无变更必须返回同一对象
+    const input = configOf([group("g1", [button("a", "标签")])]);
+    expect(normalizeConfig(input)).toBe(input);
+  });
+
   it("成员数未超上限时保持原对象引用", () => {
     const multi: ShortcutButton = {
       ...button("m1", "超级"),

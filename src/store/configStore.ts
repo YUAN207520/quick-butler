@@ -1,7 +1,13 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
+import {
+  MAX_DESIGNER_LEN,
+  MAX_GROUP_TITLE_LEN,
+  createPlaceholder,
+  groupCapacity,
+  isPlaceholder,
+} from "../types/config";
 import type { AppConfig, ShortcutButton } from "../types/config";
-import { createPlaceholder, groupCapacity, isPlaceholder } from "../types/config";
 import { createDefaultConfig } from "../lib/defaults";
 import { makeId } from "../lib/id";
 import { loadConfig, readConfigCache, saveConfig, writeConfigCache } from "../lib/persist";
@@ -70,6 +76,9 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let saveChain: Promise<void> = Promise.resolve();
 /** 链上是否还有一次待写（多次变更合并成一次落盘） */
 let pendingSave = false;
+/** 正在进行的初始化。StrictMode 下 effect 会连续触发两次，
+ *  仅靠 loaded 标志挡不住两次并发 loadConfig（第一次尚未完成时 loaded 仍是 false） */
+let initPromise: Promise<void> | null = null;
 
 export const useConfigStore = create<ConfigState>()(
   immer((set, get) => {
@@ -142,18 +151,28 @@ export const useConfigStore = create<ConfigState>()(
       clipboard: null,
 
       init: async () => {
-        // StrictMode 下 effect 会执行两次，且在配置加载完成前可能重复触发；
-        // 已加载则直接返回，避免并发 loadConfig 与重复写回
+        // StrictMode 下 effect 会执行两次，且在配置加载完成前可能重复触发。
+        // loaded 只能挡住「已加载完」的重入，必须再复用同一个 in-flight promise：
+        // 否则两次并发 loadConfig 会各自读写磁盘与缓存，产生重复写回。
         if (get().loaded) return;
-        const config = await loadConfig();
-        set((s) => {
-          s.config = config;
-          s.loaded = true;
-        });
+        if (initPromise) return initPromise;
+        initPromise = (async () => {
+          try {
+            const config = await loadConfig();
+            set((s) => {
+              s.config = config;
+              s.loaded = true;
+            });
+          } finally {
+            // 失败也要清空，允许后续重试；成功后 loaded 会挡住新的调用
+            initPromise = null;
+          }
+        })();
+        return initPromise;
       },
 
       renameDesigner: (name) => {
-        const next = name.slice(0, 60);
+        const next = name.slice(0, MAX_DESIGNER_LEN);
         if (get().config.designer === next) return;
         set((s) => {
           s.config.designer = next;
@@ -162,7 +181,7 @@ export const useConfigStore = create<ConfigState>()(
       },
 
       renameGroup: (groupId, title) => {
-        const next = title.trim().slice(0, 24);
+        const next = title.trim().slice(0, MAX_GROUP_TITLE_LEN);
         if (!next) return;
         const current = get().config.groups.find((x) => x.id === groupId);
         if (!current || current.title === next) return;

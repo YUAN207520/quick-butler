@@ -120,3 +120,45 @@ describe("loadConfig 时间戳收敛", () => {
     expect(config.designer).toBe("手改后");
   });
 });
+
+describe("importConfigFrom 后处理管线", () => {
+  it("导入旧署名配置时立即完成迁移，无需等重启", async () => {
+    // 旧版本导出的文件：designer 仍是 PTV1
+    const legacy = { ...createDefaultConfig(), designer: "PTV1" };
+    vi.doMock("@tauri-apps/plugin-dialog", () => ({
+      open: vi.fn().mockResolvedValue("D:\\backup\\old.json"),
+    }));
+    invokeMock.mockResolvedValueOnce(JSON.stringify(legacy));
+
+    const config = await persist.importConfigFrom();
+
+    expect(config?.designer).toBe("Zheng Zhongping");
+    vi.doUnmock("@tauri-apps/plugin-dialog");
+  });
+
+  it("导入含重复 id 的配置会被收敛", async () => {
+    const base = createDefaultConfig();
+    const broken = {
+      ...base,
+      groups: [base.groups[0]!, { ...base.groups[0]! }],
+    };
+    vi.doMock("@tauri-apps/plugin-dialog", () => ({
+      open: vi.fn().mockResolvedValue("D:\\backup\\dup.json"),
+    }));
+    invokeMock.mockResolvedValueOnce(JSON.stringify(broken));
+
+    const config = await persist.importConfigFrom();
+
+    expect(config!.groups[0]!.id).not.toBe(config!.groups[1]!.id);
+    vi.doUnmock("@tauri-apps/plugin-dialog");
+  });
+
+  it("用户取消选择时返回 null", async () => {
+    vi.doMock("@tauri-apps/plugin-dialog", () => ({
+      open: vi.fn().mockResolvedValue(null),
+    }));
+
+    expect(await persist.importConfigFrom()).toBeNull();
+    vi.doUnmock("@tauri-apps/plugin-dialog");
+  });
+});

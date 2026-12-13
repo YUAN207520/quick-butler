@@ -1,6 +1,12 @@
 import { memo, useCallback, useMemo, useState } from "react";
-import type { ShortcutButton, ShortcutGroup } from "../types/config";
-import { groupCapacity, isPlaceholder, realButtonCount } from "../types/config";
+import {
+  MAX_GROUP_TITLE_LEN,
+  groupCapacity,
+  isPlaceholder,
+  realButtonCount,
+  type ShortcutButton,
+  type ShortcutGroup,
+} from "../types/config";
 import { ShortcutTile, BlankTile } from "./ShortcutTile";
 import { CONTEXT_ICONS, openContextMenu } from "./ContextMenu";
 import { useButtonDrag } from "../hooks/useButtonDrag";
@@ -156,7 +162,7 @@ export const GroupPanel = memo(function GroupPanel({
           <input
             className="group-tab-input"
             value={titleDraft}
-            maxLength={24}
+            maxLength={MAX_GROUP_TITLE_LEN}
             autoFocus
             spellCheck={false}
             onChange={(e) => setTitleDraft(e.target.value)}

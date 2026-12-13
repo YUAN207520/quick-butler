@@ -51,6 +51,13 @@ export const ACCENT_LABEL: Record<Accent, string> = {
  */
 export const MAX_MULTI_ITEMS = 20;
 
+/** 各文本字段的长度上限。schema、store 截断、输入框 maxLength 共用同一份，
+ *  避免三处硬编码漂移后出现「界面能输入但保存被截断」的不一致。 */
+export const MAX_DESIGNER_LEN = 60;
+export const MAX_GROUP_TITLE_LEN = 24;
+export const MAX_BUTTON_LABEL_LEN = 40;
+export const MAX_BUTTON_NOTE_LEN = 200;
+
 /** 超级按钮的单个成员目标 */
 export const multiItemSchema = z.object({
   kind: singleKindSchema,
@@ -62,7 +69,7 @@ export type MultiItem = z.infer<typeof multiItemSchema>;
 
 export const buttonSchema = z.object({
   id: z.string().min(1),
-  label: z.string().min(1).max(40),
+  label: z.string().min(1).max(MAX_BUTTON_LABEL_LEN),
   kind: targetKindSchema,
   target: z.string(),
   args: z.array(z.string()).default([]),
@@ -70,7 +77,7 @@ export const buttonSchema = z.object({
   /** 超级按钮（kind=multi）的目标列表；其他类型忽略此字段 */
   items: z.array(multiItemSchema).default([]),
   accent: accentSchema.default("default"),
-  note: z.string().max(200).optional(),
+  note: z.string().max(MAX_BUTTON_NOTE_LEN).optional(),
   /** 删除按钮后原位保留的空白占位，不参与容量计数，新增按钮会优先回填 */
   placeholder: z.boolean().optional(),
 });
@@ -97,7 +104,7 @@ export const createPlaceholder = (id: string): ShortcutButton => ({
 
 export const groupSchema = z.object({
   id: z.string().min(1),
-  title: z.string().min(1).max(24),
+  title: z.string().min(1).max(MAX_GROUP_TITLE_LEN),
   /** 该分组的列数（1~4），行数固定 10 行，容量 = 列数 × 10 */
   columns: z.number().int().min(1).max(4).default(2),
   buttons: z.array(buttonSchema),
@@ -108,9 +115,12 @@ export type ShortcutGroup = z.infer<typeof groupSchema>;
 export const GROUP_ROWS = 10;
 export const groupCapacity = (group: ShortcutGroup): number => group.columns * GROUP_ROWS;
 
+/** 默认署名，用于新配置与清空署名后的回填 */
+export const DEFAULT_DESIGNER = "Zheng Zhongping";
+
 export const appConfigSchema = z.object({
   version: z.literal(1),
-  designer: z.string().max(60).default("Zheng Zhongping"),
+  designer: z.string().max(MAX_DESIGNER_LEN).default(DEFAULT_DESIGNER),
   /** 至少保留一个分组：空配置会让主界面无任何可操作区域，用户无法自行恢复 */
   groups: z.array(groupSchema).min(1),
   /** 已执行的一次性迁移 id，避免每次启动重复改写用户配置 */
@@ -122,6 +132,3 @@ export const appConfigSchema = z.object({
 export type AppConfig = z.infer<typeof appConfigSchema>;
 
 export const CONFIG_VERSION = 1 as const;
-
-/** 默认署名，用于新配置与清空署名后的回填 */
-export const DEFAULT_DESIGNER = "Zheng Zhongping";

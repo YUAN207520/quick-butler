@@ -99,6 +99,21 @@ fn validate_content_size(content: &str) -> Option<String> {
     None
 }
 
+/// 读取文本文件，并强制 MAX_CONFIG_BYTES 上限。
+/// 先查 metadata 再读，避免把超大文件整个读进内存；
+/// 配置主路径（load_config）与导入路径（read_text_from）共用此逻辑。
+fn read_capped_text(path: &Path) -> Result<String, String> {
+    let size = fs::metadata(path)
+        .map_err(|e| format!("读取文件失败：{e}"))?
+        .len();
+    if size > MAX_CONFIG_BYTES as u64 {
+        return Err(format!(
+            "配置文件过大：{size} 字节，上限 {MAX_CONFIG_BYTES} 字节"
+        ));
+    }
+    fs::read_to_string(path).map_err(|e| format!("读取文件失败：{e}"))
+}
+
 fn validate_launch_args(req: &LaunchRequest) -> Option<String> {
     if req.args.len() > MAX_ARGS {
         return Some(format!("启动参数过多（最多 {MAX_ARGS} 个）"));
@@ -380,9 +395,7 @@ async fn load_config<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, St
         if !path.exists() {
             return Ok(None);
         }
-        fs::read_to_string(&path)
-            .map(Some)
-            .map_err(|e| format!("读取配置失败：{e}"))
+        read_capped_text(&path).map(Some)
     })
     .await
     .map_err(|e| format!("读取任务异常：{e}"))?
@@ -500,21 +513,11 @@ async fn write_text_to(path: String, content: String) -> Result<(), String> {
 #[tauri::command]
 async fn read_text_from(path: String) -> Result<String, String> {
     let target = validated_config_path(&path)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        // 与写入侧共用同一上限：用户误选超大文件时直接拒绝，
-        // 避免一次读入数百 MB 文本再交给 JSON.parse 卡死 WebView
-        let size = fs::metadata(&target)
-            .map_err(|e| format!("读取文件失败：{e}"))?
-            .len();
-        if size > MAX_CONFIG_BYTES as u64 {
-            return Err(format!(
-                "配置文件过大：{size} 字节，上限 {MAX_CONFIG_BYTES} 字节"
-            ));
-        }
-        fs::read_to_string(&target).map_err(|e| format!("读取文件失败：{e}"))
-    })
-    .await
-    .map_err(|e| format!("读取任务异常：{e}"))?
+    // 与写入侧、启动加载共用同一上限：用户误选超大文件时直接拒绝，
+    // 避免一次读入数百 MB 文本再交给 JSON.parse 卡死 WebView
+    tauri::async_runtime::spawn_blocking(move || read_capped_text(&target))
+        .await
+        .map_err(|e| format!("读取任务异常：{e}"))?
 }
 
 const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -1169,6 +1172,32 @@ mod tests {
         let expanded = expand("%USERPROFILE%");
         assert_eq!(expanded, home);
         assert!(Path::new(&expanded).is_dir(), "展开后的用户目录应存在");
+    }
+
+    #[test]
+    fn read_capped_text_rejects_oversized_file() {
+        // load_config 与 read_text_from 共用此函数：超限必须在读取前拦住
+        let dir = std::env::temp_dir().join(format!("qb_cap_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("big.json");
+        fs::write(&path, "x".repeat(MAX_CONFIG_BYTES + 1)).unwrap();
+
+        let err = read_capped_text(&path).expect_err("超限文件应被拒绝");
+        assert!(err.contains("配置文件过大"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_capped_text_passes_normal_file() {
+        let dir = std::env::temp_dir().join(format!("qb_cap_ok_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("ok.json");
+        fs::write(&path, "{\"a\":1}").unwrap();
+
+        assert_eq!(read_capped_text(&path).unwrap(), "{\"a\":1}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

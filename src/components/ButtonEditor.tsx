@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ACCENT_LABEL,
+  MAX_BUTTON_LABEL_LEN,
+  MAX_BUTTON_NOTE_LEN,
   TARGET_KIND_LABEL,
   type Accent,
   type MultiItem,
@@ -8,7 +10,7 @@ import {
   type SingleKind,
   type TargetKind,
 } from "../types/config";
-import { KIND_ICON, IconClose, IconPlus, IconTrash } from "./Icons";
+import { KIND_ICON, IconClose, IconPlay, IconTrash } from "./Icons";
 import { confirmDialog, isConfirmOpen } from "./ConfirmDialog";
 import {
   SINGLE_KINDS,
@@ -254,11 +256,13 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
         onNotify("error", `${failed.length} 个目标打开失败：${failed[0]?.message ?? "未知错误"}`);
       return;
     }
+    // 与 buildPatch 保持一致：参数与工作目录只对 app 生效，
+    // 否则切换类型后残留的旧值会让「测试」验到不会保存的内容
     const res = await launchTarget({
       kind,
       target,
-      args: parseArgs(argsText),
-      workDir: workDir.trim() || undefined,
+      args: kind === "app" ? parseArgs(argsText) : [],
+      workDir: kind === "app" ? workDir.trim() || undefined : undefined,
     });
     onNotify(res.ok ? "success" : "error", res.message);
   };
@@ -327,7 +331,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
               autoFocus
               placeholder="例如：QFile / 项目文档 / Jira"
               onChange={(e) => setLabel(e.target.value)}
-              maxLength={40}
+              maxLength={MAX_BUTTON_LABEL_LEN}
             />
           </label>
 
@@ -478,7 +482,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
               value={note}
               placeholder="用途说明，会出现在按钮悬浮提示里"
               onChange={(e) => setNote(e.target.value)}
-              maxLength={200}
+              maxLength={MAX_BUTTON_NOTE_LEN}
             />
           </label>
 
@@ -489,7 +493,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
               onClick={handleTest}
               disabled={isMultiMode ? items.every((it) => !it.target.trim()) : !target.trim()}
             >
-              <IconPlus size={12} />
+              <IconPlay size={12} />
               {isMultiMode ? "立即测试打开全部目标" : "立即测试打开"}
             </button>
           </div>

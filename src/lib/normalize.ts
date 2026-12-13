@@ -15,16 +15,23 @@ import { makeId } from "./id";
  * - 超级按钮成员数截断到 MAX_MULTI_ITEMS（点击时会并发打开全部成员，
  *   外部导入的配置可能远超上限，必须在此兜底）
  *
+ * 无任何改动时返回原对象：调用方可用引用比较判断「是否需要落盘」，
+ * 同时避免无谓的新引用触发下游重渲染。
+ *
  * 单独成模块而非放在 persist.ts：persist 依赖 Tauri invoke，
  * 纯函数抽离后可在 Node 环境下直接单测。
  */
 export function normalizeConfig(config: AppConfig): AppConfig {
   const groupIds = new Set<string>();
   const buttonIds = new Set<string>();
+  let changed = false;
 
   const groups: ShortcutGroup[] = config.groups.map((group) => {
     let gid = group.id;
-    if (groupIds.has(gid)) gid = makeId("group");
+    if (groupIds.has(gid)) {
+      gid = makeId("group");
+      changed = true;
+    }
     groupIds.add(gid);
 
     const capacity = groupCapacity(group);
@@ -34,6 +41,7 @@ export function normalizeConfig(config: AppConfig): AppConfig {
       const real = kept.filter((b) => !isPlaceholder(b));
       const pads = kept.filter((b) => isPlaceholder(b));
       kept = [...real, ...pads].slice(0, capacity);
+      changed = true;
     }
 
     const buttons: ShortcutButton[] = kept.map((button) => {
@@ -41,6 +49,7 @@ export function normalizeConfig(config: AppConfig): AppConfig {
         button.items.length > MAX_MULTI_ITEMS
           ? { ...button, items: button.items.slice(0, MAX_MULTI_ITEMS) }
           : button;
+      if (normalized !== button) changed = true;
 
       if (!buttonIds.has(normalized.id)) {
         buttonIds.add(normalized.id);
@@ -48,11 +57,14 @@ export function normalizeConfig(config: AppConfig): AppConfig {
       }
       const bid = makeId("btn");
       buttonIds.add(bid);
+      changed = true;
       return { ...normalized, id: bid };
     });
 
+    if (gid === group.id && buttons === kept) return group;
     return { ...group, id: gid, buttons };
   });
 
+  if (!changed) return config;
   return { ...config, groups };
 }
