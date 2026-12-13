@@ -121,20 +121,24 @@ gh release create vX.Y.Z "src-tauri/target/release/bundle/nsis/快捷管家_X.Y.
 只含 `gist` / `repo` / `workflow`，缺少 gh 登录强制校验的 `read:org`，
 通过环境变量注入可绕过该校验，命令功能不受影响。
 
-**DNS 污染**：本机内网 DNS 对 `github.com` 返回不可达 IP（实测
-`20.247.166.64` 连不上，真实 GitHub `20.205.243.166` 可达），表现为
+**DNS 污染**：本机内网 DNS 对 `github.com` 返回不可达 IP，表现为
 `git push` 报 `Failed to connect to github.com:443 after N ms` 或
-`expected flush after ref listing`。绕过方式：
+`expected flush after ref listing`。绕过方式是手动指定一个可达的 GitHub IP。
+**注意 GitHub 会轮换 IP，下面这个值已失效过，用前先测连通性**：
 
 ```bash
-# 临时指定 IP
-git -c http.curloptResolve=github.com:443:20.205.243.166 push origin master
+# 1. 测哪些 IP 可达
+powershell -Command "foreach(\$ip in @('20.205.243.166','140.82.113.3','140.82.112.3','20.27.177.113')) { \$r = Test-NetConnection -ComputerName \$ip -Port 443 -WarningAction SilentlyContinue; \"\$ip : \$(\$r.TcpTestSucceeded)\" }"
 
-# 或写入仓库配置（GitHub 会轮换 IP，长期可能失效）
-git config http.curloptResolve "github.com:443:20.205.243.166"
+# 2. 用可达的那个 IP 推送
+git -c http.curloptResolve=github.com:443:140.82.113.3 push origin master
+
+# 或写入仓库配置（IP 失效时需改）
+git config http.curloptResolve "github.com:443:<可达IP>"
 ```
 
-`api.github.com` 与 `uploads.github.com` 不受污染影响，`gh` 的 API 调用正常。
+根治办法是让 IT 修正内网 DNS 的 `github.com` 记录，或配置公司代理。
+`api.github.com` 与 `uploads.github.com` 不受影响，`gh` 的 API 调用正常。
 
 **附件命名**：GitHub Releases 会截断非 ASCII 文件名（`快捷管家_1.0.0_x64-setup.exe`
 被存成 `_1.0.0_x64-setup.exe`）。上传前先复制为 ASCII 名：
