@@ -39,8 +39,6 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
-const getSnapshot = () => snapshot;
-
 function commit(patch: Partial<DragSnapshot>) {
   const next = { ...snapshot, ...patch };
   const sameDrop =
@@ -59,9 +57,26 @@ function commit(patch: Partial<DragSnapshot>) {
 /**
  * 原生 HTML5 拖拽实现：跨分组移动 + 组内排序。
  * payload 存于模块级快照，避免 dragstart 中 setState 造成的数据竞争。
+ *
+ * groupId 用于把订阅收窄到「与本分组相关」的部分：拖拽其他分组时，
+ * 本面板读到的拖拽源与落点始终为 null，不会跟着重渲染。
  */
-export function useButtonDrag(onMove: (from: DragPayload, to: DropTarget) => void) {
-  const state = useSyncExternalStore(subscribe, getSnapshot);
+export function useButtonDrag(
+  onMove: (from: DragPayload, to: DropTarget) => void,
+  groupId: string,
+) {
+  // 只有拖拽源位于本分组时才返回 id；其余分组一律 null，
+  // 这样落点跨分组变化不会连带重渲染无关面板
+  const readDraggingId = useCallback(
+    () => (snapshot.payload?.groupId === groupId ? snapshot.draggingId : null),
+    [groupId],
+  );
+  const readDropTarget = useCallback(
+    () => (snapshot.dropTarget?.groupId === groupId ? snapshot.dropTarget : null),
+    [groupId],
+  );
+  const draggingId = useSyncExternalStore(subscribe, readDraggingId);
+  const dropTarget = useSyncExternalStore(subscribe, readDropTarget);
 
   const startDrag = useCallback((e: React.DragEvent, payload: DragPayload) => {
     rectCache.clear();
@@ -114,7 +129,7 @@ export function useButtonDrag(onMove: (from: DragPayload, to: DropTarget) => voi
     dragOverButton,
     dropOnPanel,
     endDrag,
-    draggingId: state.draggingId,
-    dropTarget: state.dropTarget,
+    draggingId,
+    dropTarget,
   };
 }

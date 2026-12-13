@@ -80,8 +80,10 @@ export const GroupPanel = memo(function GroupPanel({
     [moveButton, onNotify, group.title, capacity],
   );
 
-  const { startDrag, dragOverButton, dropOnPanel, endDrag, draggingId, dropTarget } =
-    useButtonDrag(handleMove);
+  const { startDrag, dragOverButton, dropOnPanel, endDrag, draggingId, dropTarget } = useButtonDrag(
+    handleMove,
+    group.id,
+  );
 
   const visible = useMemo(() => {
     if (!query.trim()) return group.buttons;
