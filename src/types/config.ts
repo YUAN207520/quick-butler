@@ -43,6 +43,14 @@ export const ACCENT_LABEL: Record<Accent, string> = {
   rainbow: "九彩（超级按钮）",
 };
 
+/**
+ * 单个超级按钮的成员数量上限。
+ * 点击时会并发打开全部成员，过多会在瞬间创建大量进程拖慢系统；
+ * 20 已远超日常使用（默认内置超级按钮最多 3 个成员）。
+ * 放在类型层而非组件内：导入的外部配置也要按同一上限兜底。
+ */
+export const MAX_MULTI_ITEMS = 20;
+
 /** 超级按钮的单个成员目标 */
 export const multiItemSchema = z.object({
   kind: singleKindSchema,

@@ -12,7 +12,6 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "core:window:allow-is-maximized",
-    "opener:default",
     "dialog:default"
   ]
 }

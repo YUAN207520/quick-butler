@@ -162,7 +162,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     if (mode === "create") {
       const ok = addButton(groupId, buildPatch(), slotId);
       if (!ok) {
-        onNotify("error", "该分组已满，请先删除按钮或在分组设置中增加列数");
+        onNotify("error", "该分组已满，请先删除一个按钮再新增");
         return;
       }
       onNotify("success", `已新增「${label.trim()}」`);

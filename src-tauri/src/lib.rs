@@ -72,7 +72,9 @@ fn ok(msg: impl Into<String>) -> LaunchResult {
     }
 }
 
-const URL_SCHEMES: [&str; 5] = ["http://", "https://", "mailto:", "tel:", "ftp://"];
+/// 允许打开的 URL scheme。与前端提示、opener 插件的默认权限保持一致；
+/// ftp 未列入：现代 Windows 多无关联程序，且 opener 默认 scope 也不含它。
+const URL_SCHEMES: [&str; 4] = ["http://", "https://", "mailto:", "tel:"];
 
 /// 启动参数上限：Windows 命令行总长约 32KB，超出会被 CreateProcess 直接拒绝。
 /// 这里提前拦截并给出可读提示，同时避免把超大 Vec 克隆进阻塞线程池。
@@ -104,7 +106,11 @@ fn validate_launch_args(req: &LaunchRequest) -> Option<String> {
     if req.args.iter().any(|a| a.len() > MAX_ARG_LEN) {
         return Some(format!("单个启动参数过长（最多 {MAX_ARG_LEN} 字符）"));
     }
-    if req.work_dir.as_ref().is_some_and(|d| d.len() > MAX_WORK_DIR_LEN) {
+    if req
+        .work_dir
+        .as_ref()
+        .is_some_and(|d| d.len() > MAX_WORK_DIR_LEN)
+    {
         return Some(format!("工作目录路径过长（最多 {MAX_WORK_DIR_LEN} 字符）"));
     }
     None
@@ -242,7 +248,7 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
     match req.kind {
         TargetKind::Url => {
             if !is_url(&target) {
-                return err("仅支持 http(s)、mailto、tel、ftp 链接");
+                return err("仅支持 http(s)、mailto、tel 链接");
             }
             match app.opener().open_url(&target, None::<&str>) {
                 Ok(_) => ok(format!("已打开 {}", target)),
@@ -278,7 +284,10 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
                     cmd.args(&args);
                 }
                 if let Some(dir) = work_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    let wd = Path::new(dir);
+                    // 与 target 保持一致：工作目录同样支持 ~、%VAR% 占位符；
+                    // 展开后再判断是否存在，否则 %USERPROFILE% 这类写法会被静默忽略
+                    let expanded = expand(dir);
+                    let wd = Path::new(&expanded);
                     if wd.is_dir() {
                         cmd.current_dir(wd);
                     }
@@ -630,10 +639,16 @@ fn is_on_any_screen(state: WindowState, screens: &[Rect]) -> bool {
     let win = Rect {
         x: state.x,
         y: state.y,
-        width: state.width.clamp(MIN_WINDOW_W as u32, MAX_WINDOW_DIM as u32) as i32,
-        height: state.height.clamp(MIN_WINDOW_H as u32, MAX_WINDOW_DIM as u32) as i32,
+        width: state
+            .width
+            .clamp(MIN_WINDOW_W as u32, MAX_WINDOW_DIM as u32) as i32,
+        height: state
+            .height
+            .clamp(MIN_WINDOW_H as u32, MAX_WINDOW_DIM as u32) as i32,
     };
-    screens.iter().any(|screen| rects_overlap_enough(win, *screen))
+    screens
+        .iter()
+        .any(|screen| rects_overlap_enough(win, *screen))
 }
 
 fn window_state_file(app: &AppHandle<impl Runtime>) -> Option<PathBuf> {
@@ -692,9 +707,14 @@ pub fn run() {
             // 则跳过位置恢复，让窗口按配置居中，避免跑到屏幕外。
             if let Some(state) = load_window_state(app.handle()) {
                 if let Some(win) = app.get_webview_window("main") {
-                    let width = state.width.clamp(MIN_WINDOW_W as u32, MAX_WINDOW_DIM as u32) as i32;
-                    let height =
-                        state.height.clamp(MIN_WINDOW_H as u32, MAX_WINDOW_DIM as u32) as i32;
+                    let width = state
+                        .width
+                        .clamp(MIN_WINDOW_W as u32, MAX_WINDOW_DIM as u32)
+                        as i32;
+                    let height = state
+                        .height
+                        .clamp(MIN_WINDOW_H as u32, MAX_WINDOW_DIM as u32)
+                        as i32;
                     // 只要窗口与任一显示器有足够的可见交集，就认为坐标有效
                     let on_screen = app
                         .available_monitors()
@@ -1013,7 +1033,8 @@ mod tests {
         assert!(is_url("HTTP://EXAMPLE.COM"));
         assert!(is_url("mailto:a@b.com"));
         assert!(is_url("tel:12345"));
-        assert!(is_url("ftp://host"));
+        // ftp 不在白名单：与 opener 插件默认 scope 保持一致
+        assert!(!is_url("ftp://host"));
         assert!(!is_url("javascript:alert(1)"));
         assert!(!is_url("file:///C:/Windows"));
         assert!(!is_url("C:\\Windows\\notepad.exe"));
@@ -1094,7 +1115,10 @@ mod tests {
     #[test]
     fn expand_keeps_unknown_variable_text() {
         // 不存在的变量保留原文，避免路径中段被静默清空
-        assert_eq!(expand("%THIS_VAR_SHOULD_NOT_EXIST_12345%\\x"), "%THIS_VAR_SHOULD_NOT_EXIST_12345%\\x");
+        assert_eq!(
+            expand("%THIS_VAR_SHOULD_NOT_EXIST_12345%\\x"),
+            "%THIS_VAR_SHOULD_NOT_EXIST_12345%\\x"
+        );
     }
 
     #[test]
@@ -1126,6 +1150,15 @@ mod tests {
                 .unwrap_or_default();
             assert!(ext != "exe" && ext != "com", "{name} 应交由系统关联程序");
         }
+    }
+
+    #[test]
+    fn work_dir_placeholder_is_expanded_before_check() {
+        // 工作目录与 target 使用同一套占位符展开：%USERPROFILE% 应解析成真实目录
+        let home = std::env::var("USERPROFILE").expect("USERPROFILE 应存在");
+        let expanded = expand("%USERPROFILE%");
+        assert_eq!(expanded, home);
+        assert!(Path::new(&expanded).is_dir(), "展开后的用户目录应存在");
     }
 
     #[test]
@@ -1169,7 +1202,7 @@ mod tests {
         assert!(validated_config_path(&traversal).is_err());
     }
 
-#[test]
+    #[test]
     fn validated_path_rejects_missing_parent_dir() {
         // 父目录不存在时直接拒绝，避免靠别名/尾随点绕过黑名单
         assert!(validated_config_path("Z:\\no\\such\\dir\\a.json").is_err());

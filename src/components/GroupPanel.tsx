@@ -108,7 +108,7 @@ export const GroupPanel = memo(function GroupPanel({
   const handleAdd = useCallback(
     (slotId?: string) => {
       if (!slotId && isFull) {
-        onNotify("error", `「${group.title}」已满（${capacity} 个），点空白格可回填按钮`);
+        onNotify("error", `「${group.title}」已满（${capacity} 个），请先删除一个按钮再新增`);
         return;
       }
       addButtonTo(group.id, slotId);

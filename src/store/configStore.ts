@@ -286,9 +286,11 @@ export const useConfigStore = create<ConfigState>()(
             const hasSlot = toG.buttons.some((b) => isPlaceholder(b));
             if (!hasSlot && toG.buttons.length >= groupCapacity(toG)) return;
           }
-          const [btn] = fromG.buttons.splice(idx, 1);
-          // idx 已由 findIndex 保证有效，但 splice 的返回类型仍是可空数组
+          // 所有校验都在变更前完成；这里取出按钮再 splice 是安全的，
+          // 不在 splice 之后做可能失败的判断，避免留下半改的 draft。
+          const btn = fromG.buttons[idx];
           if (!btn) return;
+          fromG.buttons.splice(idx, 1);
           if (fromGroupId !== toGroupId) {
             // 源位置留空，避免后续按钮整体前移
             fromG.buttons.splice(idx, 0, createPlaceholder(makeId("ph")));
@@ -297,21 +299,21 @@ export const useConfigStore = create<ConfigState>()(
             const target = Math.max(0, Math.min(index, toG.buttons.length));
             const at = toG.buttons[target];
             if (at && isPlaceholder(at)) {
-              toG.buttons[target] = { ...btn, placeholder: undefined } as ShortcutButton;
+              toG.buttons[target] = { ...btn, placeholder: undefined };
             } else if (toG.buttons.length >= groupCapacity(toG)) {
               // 落点被占用且已满：回填第一个空位，仍无则放弃（不应发生，前置已校验）
               const slot = toG.buttons.findIndex((b) => isPlaceholder(b));
               if (slot >= 0) {
-                toG.buttons[slot] = { ...btn, placeholder: undefined } as ShortcutButton;
+                toG.buttons[slot] = { ...btn, placeholder: undefined };
               } else {
-                toG.buttons.splice(target, 0, btn as ShortcutButton);
+                toG.buttons.splice(target, 0, btn);
               }
             } else {
-              toG.buttons.splice(target, 0, btn as ShortcutButton);
+              toG.buttons.splice(target, 0, btn);
             }
           } else {
             const target = Math.max(0, Math.min(index, toG.buttons.length));
-            toG.buttons.splice(target, 0, btn as ShortcutButton);
+            toG.buttons.splice(target, 0, btn);
           }
           moved = true;
         });

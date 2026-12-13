@@ -4,6 +4,7 @@ import { MIGRATION_SUPER_BUTTONS, migrateSuperButtons } from "../lib/migrations"
 import { createDefaultConfig } from "../lib/defaults";
 import {
   GROUP_ROWS,
+  MAX_MULTI_ITEMS,
   createPlaceholder,
   groupCapacity,
   isPlaceholder,
@@ -76,6 +77,36 @@ describe("normalizeConfig", () => {
     const g = group("g1", [], 2);
     expect(groupCapacity(g)).toBe(2 * GROUP_ROWS);
   });
+
+  it("超级按钮成员超上限时截断到 MAX_MULTI_ITEMS", () => {
+    // 外部导入的配置可能带数百个成员，点击会并发拉起同量进程，必须收敛
+    const items = Array.from({ length: MAX_MULTI_ITEMS + 5 }, (_, i) => ({
+      kind: "url" as const,
+      target: `https://example.com/${i}`,
+      args: [],
+    }));
+    const multi: ShortcutButton = {
+      ...button("m1", "超级"),
+      kind: "multi",
+      target: "",
+      items,
+    };
+    const out = normalizeConfig(configOf([group("g1", [multi], 2)]));
+    expect(out.groups[0]!.buttons[0]!.items).toHaveLength(MAX_MULTI_ITEMS);
+    // 保留前 N 个，顺序不变
+    expect(out.groups[0]!.buttons[0]!.items[0]!.target).toBe("https://example.com/0");
+  });
+
+  it("成员数未超上限时保持原对象引用", () => {
+    const multi: ShortcutButton = {
+      ...button("m1", "超级"),
+      kind: "multi",
+      target: "",
+      items: [{ kind: "url", target: "https://a.example/", args: [] }],
+    };
+    const out = normalizeConfig(configOf([group("g1", [multi], 2)]));
+    expect(out.groups[0]!.buttons[0]).toBe(multi);
+  });
 });
 
 describe("migrateSuperButtons", () => {
@@ -111,7 +142,12 @@ describe("migrateSuperButtons", () => {
   });
 
   it("占满的默认分组最后一行被改写为超级按钮", () => {
+    // 最后一行必须是内置默认按钮（label 与 target 均未改动）才会被改写
     const buttons = Array.from({ length: 20 }, (_, i) => button(`orig${i}`));
+    buttons[18] = button("orig18", "Kimi");
+    buttons[18]!.target = "https://kimi.moonshot.cn/";
+    buttons[19] = button("orig19", "项目测试");
+    buttons[19]!.target = "%WINDIR%\\System32\\notepad.exe";
     const config: AppConfig = {
       version: 1,
       designer: "Tester",
@@ -119,10 +155,43 @@ describe("migrateSuperButtons", () => {
       groups: [group("group_project", buttons, 2)],
     };
     const out = migrateSuperButtons(config);
-    const last = out.config.groups[0]!.buttons[18]!;
     expect(out.changed).toBe(true);
-    expect(last.kind).toBe("multi");
-    expect(last.accent).toBe("rainbow");
+    expect(out.config.groups[0]!.buttons[18]!.kind).toBe("multi");
+    expect(out.config.groups[0]!.buttons[18]!.label).toBe("超级办公");
+    expect(out.config.groups[0]!.buttons[18]!.accent).toBe("rainbow");
+    expect(out.config.groups[0]!.buttons[19]!.kind).toBe("multi");
+  });
+
+  it("用户改过的按钮不会被迁移覆盖", () => {
+    // 分组已满但最后一行是用户自己的内容：必须原样保留，避免数据丢失
+    const buttons = Array.from({ length: 20 }, (_, i) => button(`mine${i}`, `我的按钮${i}`));
+    const config: AppConfig = {
+      version: 1,
+      designer: "Tester",
+      migrations: [],
+      groups: [group("group_project", buttons, 2)],
+    };
+    const out = migrateSuperButtons(config);
+    expect(out.changed).toBe(false);
+    expect(out.config.groups[0]!.buttons[18]!.kind).toBe("url");
+    expect(out.config.groups[0]!.buttons[18]!.label).toBe("我的按钮18");
+    // 即使没有改写也要记录迁移 id，避免每次启动重复扫描
+    expect(out.config.migrations).toContain(MIGRATION_SUPER_BUTTONS);
+  });
+
+  it("label 相同但 target 被改过时同样跳过", () => {
+    const buttons = Array.from({ length: 20 }, (_, i) => button(`orig${i}`));
+    buttons[18] = button("orig18", "Kimi");
+    buttons[18]!.target = "https://example.com/my-kimi";
+    const config: AppConfig = {
+      version: 1,
+      designer: "Tester",
+      migrations: [],
+      groups: [group("group_project", buttons, 2)],
+    };
+    const out = migrateSuperButtons(config);
+    expect(out.changed).toBe(false);
+    expect(out.config.groups[0]!.buttons[18]!.kind).toBe("url");
   });
 
   it("已存在 super 按钮的行跳过不改写", () => {
