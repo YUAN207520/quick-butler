@@ -45,6 +45,35 @@ export default function App() {
 
   const handleLaunch = useCallback(
     async (groupId: string, button: ShortcutButton) => {
+      // 超级按钮：逐个打开成员目标，任一失败都汇报，不因一个失败中断其余
+      if (button.kind === "multi") {
+        const valid = button.items.filter((it) => it.target.trim());
+        if (valid.length === 0) {
+          error(`「${button.label}」还没有配置任何目标，请进入编辑模式添加`);
+          return;
+        }
+        const results = await Promise.all(
+          valid.map((it) =>
+            launchTarget({
+              kind: it.kind,
+              target: it.target,
+              args: it.args,
+              workDir: it.workDir,
+            }),
+          ),
+        );
+        const failed = results.filter((r) => !r.ok);
+        if (failed.length === 0) {
+          success(`「${button.label}」已打开 ${valid.length} 个目标`);
+        } else if (failed.length === valid.length) {
+          error(`「${button.label}」全部打开失败：${failed[0].message}`);
+        } else {
+          error(
+            `「${button.label}」${valid.length - failed.length} 个成功，${failed.length} 个失败：${failed[0].message}`,
+          );
+        }
+        return;
+      }
       if (!button.target.trim()) {
         error(`「${button.label}」还没有配置目标，请进入编辑模式设置`);
         return;

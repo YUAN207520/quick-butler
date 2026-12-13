@@ -3,10 +3,12 @@ import {
   ACCENT_LABEL,
   TARGET_KIND_LABEL,
   type Accent,
+  type MultiItem,
   type ShortcutButton,
+  type SingleKind,
   type TargetKind,
 } from "../types/config";
-import { KIND_ICON, IconClose, IconPlus, IconTrash } from "./Icons";
+import { KIND_ICON, IconClose, IconFolderOpen, IconPlus, IconTrash } from "./Icons";
 import { confirmDialog, isConfirmOpen } from "./ConfirmDialog";
 import { probeTarget, launchTarget } from "../lib/ipc";
 import { parseArgs, formatArgs } from "../lib/args";
@@ -22,7 +24,7 @@ interface Props {
   onNotify: (kind: "success" | "error" | "info", text: string) => void;
 }
 
-const KINDS: TargetKind[] = ["url", "dir", "file", "app"];
+const SINGLE_KINDS: SingleKind[] = ["url", "dir", "file", "app"];
 const ACCENTS: Accent[] = ["default", "green", "blue", "orange", "purple", "red", "pink", "cyan"];
 
 const emptyButton = (): Omit<ShortcutButton, "id"> => ({
@@ -30,7 +32,25 @@ const emptyButton = (): Omit<ShortcutButton, "id"> => ({
   kind: "url",
   target: "",
   args: [],
+  items: [],
   accent: "default",
+});
+
+/** 编辑中的成员目标：argsText 用于输入框回显，保存时解析为 args */
+interface ItemDraft extends MultiItem {
+  argsText: string;
+}
+
+const toDraft = (it: MultiItem): ItemDraft => ({
+  ...it,
+  argsText: formatArgs(it.args ?? []),
+});
+
+const fromDraft = (d: ItemDraft): MultiItem => ({
+  kind: d.kind,
+  target: d.target.trim(),
+  args: d.kind === "app" ? parseArgs(d.argsText) : [],
+  workDir: d.kind === "app" ? (d.workDir?.trim() || undefined) : undefined,
 });
 
 export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify }: Props) {
@@ -45,11 +65,35 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
   const [workDir, setWorkDir] = useState(button?.workDir ?? "");
   const [accent, setAccent] = useState<Accent>(button?.accent ?? "default");
   const [note, setNote] = useState(button?.note ?? "");
+  const [items, setItems] = useState<ItemDraft[]>(() =>
+    (button?.items ?? []).map(toDraft),
+  );
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<{ ok: boolean; message: string } | null>(null);
 
+  const isMultiMode = kind === "multi";
+
+  /**
+   * 可选的类型：
+   * - 新建按钮：只允许 url / dir / file / app，超级按钮仅限内置的 4 个
+   * - 编辑已有的超级按钮：只显示「超级按钮」，不允许降级为普通类型
+   */
+  const availableKinds: TargetKind[] =
+    button?.kind === "multi" ? ["multi"] : SINGLE_KINDS;
+
+  // 从普通类型切到超级按钮时，旧 target 已经不再使用，清掉避免误导
+  const prevKindRef = useRef(kind);
+  useEffect(() => {
+    if (prevKindRef.current !== kind) {
+      if (kind === "multi") setTarget("");
+      prevKindRef.current = kind;
+    }
+  }, [kind]);
+
   const dirty = useMemo(() => {
     const base = button ?? emptyButton();
+    const baseItems = (base.items ?? []).map((it) => JSON.stringify(fromDraft(toDraft(it))));
+    const curItems = items.map((it) => JSON.stringify(fromDraft(it)));
     return (
       label !== base.label ||
       kind !== base.kind ||
@@ -57,29 +101,52 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
       argsText !== formatArgs(base.args ?? []) ||
       workDir !== (base.workDir ?? "") ||
       accent !== base.accent ||
-      note !== (base.note ?? "")
+      note !== (base.note ?? "") ||
+      (baseItems.length !== curItems.length ||
+        baseItems.some((v, i) => v !== curItems[i]))
     );
-  }, [label, kind, target, argsText, workDir, accent, note, button]);
+  }, [label, kind, target, argsText, workDir, accent, note, items, button]);
 
   // 目标变化后清掉旧的校验结果
-  useEffect(() => setProbe(null), [target, kind]);
+  useEffect(() => setProbe(null), [target, kind, items]);
 
   // 启动参数与工作目录只对 app 类型有意义；
-// 切换到其他类型时清空，避免旧数据残留到配置与导出文件里
-  const buildPatch = (): Partial<ShortcutButton> => ({
-    label: label.trim() || "未命名按钮",
-    kind,
-    target: target.trim(),
-    args: kind === "app" ? parseArgs(argsText) : [],
-    workDir: kind === "app" ? (workDir.trim() || undefined) : undefined,
-    accent,
-    note: note.trim() || undefined,
-  });
+// 切换到其他类型时清空，避免旧数据残留到配置与导出文件里。
+// 超级按钮固定九彩配色，accent 不参与修改。
+  const buildPatch = (): Partial<ShortcutButton> =>
+    isMultiMode
+      ? {
+          label: label.trim() || "未命名按钮",
+          kind: "multi",
+          target: "",
+          args: [],
+          workDir: undefined,
+          items: items.map(fromDraft),
+          accent: "rainbow",
+          note: note.trim() || undefined,
+        }
+      : {
+          label: label.trim() || "未命名按钮",
+          kind,
+          target: target.trim(),
+          args: kind === "app" ? parseArgs(argsText) : [],
+          workDir: kind === "app" ? (workDir.trim() || undefined) : undefined,
+          items: [],
+          accent,
+          note: note.trim() || undefined,
+        };
 
   const handleSave = () => {
     if (!label.trim()) {
       onNotify("error", "请填写按钮名称");
       return;
+    }
+    if (isMultiMode) {
+      const valid = items.filter((it) => it.target.trim());
+      if (valid.length === 0) {
+        onNotify("error", "超级按钮至少需要一个已填写目标");
+        return;
+      }
     }
     if (mode === "create") {
       const ok = addButton(
@@ -102,22 +169,42 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     onClose();
   };
 
-  const handlePick = async () => {
-    if (kind === "url") return;
+  /** 弹出与目标类型匹配的系统选择框；返回 null 表示取消或类型不支持 */
+  const pickPath = async (k: SingleKind): Promise<string | null> => {
+    if (k === "url") return null;
     try {
       const { open: openDialog } = await import("@tauri-apps/plugin-dialog");
       const picked = await openDialog({
-        title: kind === "dir" ? "选择目录" : kind === "file" ? "选择文件" : "选择可执行程序",
-        directory: kind === "dir",
+        title: k === "dir" ? "选择目录" : k === "file" ? "选择文件" : "选择可执行程序",
+        directory: k === "dir",
         multiple: false,
         filters:
-          kind === "app"
+          k === "app"
             ? [{ name: "可执行文件", extensions: ["exe", "bat", "cmd", "lnk"] }]
             : undefined,
       });
-      if (typeof picked === "string") setTarget(picked);
+      return typeof picked === "string" ? picked : null;
     } catch (e) {
       onNotify("error", `打开选择框失败：${String(e)}`);
+      return null;
+    }
+  };
+
+  const handlePick = async () => {
+    if (kind === "multi") return;
+    const picked = await pickPath(kind);
+    if (picked) setTarget(picked);
+  };
+
+  /** 超级按钮：为某一行目标弹出对应的目录/文件/程序选择框 */
+  const handlePickItem = async (index: number) => {
+    const it = items[index];
+    if (!it) return;
+    const picked = await pickPath(it.kind);
+    if (picked) {
+      setItems((prev) =>
+        prev.map((p, idx) => (idx === index ? { ...p, target: picked } : p)),
+      );
     }
   };
 
@@ -136,6 +223,28 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
   };
 
   const handleTest = async () => {
+    if (isMultiMode) {
+      const valid = items.filter((it) => it.target.trim());
+      if (valid.length === 0) {
+        onNotify("error", "还没有填写任何目标");
+        return;
+      }
+      const results = await Promise.all(
+        valid.map((it) => {
+          const d = fromDraft(it);
+          return launchTarget({
+            kind: d.kind,
+            target: d.target,
+            args: d.args,
+            workDir: d.workDir,
+          });
+        }),
+      );
+      const failed = results.filter((r) => !r.ok);
+      if (failed.length === 0) onNotify("success", `已打开 ${valid.length} 个目标`);
+      else onNotify("error", `${failed.length} 个目标打开失败：${failed[0].message}`);
+      return;
+    }
     const res = await launchTarget({
       kind,
       target,
@@ -209,7 +318,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
           <div className="field">
             <span className="field-label">目标类型</span>
             <div className="kind-picker">
-              {KINDS.map((k) => {
+              {availableKinds.map((k) => {
                 const Icon = KIND_ICON[k];
                 return (
                   <button
@@ -226,6 +335,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
             </div>
           </div>
 
+          {!isMultiMode && (
           <div className="field">
             <span className="field-label">
               {kind === "url" ? "网页地址" : kind === "dir" ? "目录路径" : kind === "file" ? "文件路径" : "程序路径"}
@@ -262,6 +372,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
               </span>
             )}
           </div>
+          )}
 
           {kind === "app" && (
             <>
@@ -289,32 +400,160 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
             </>
           )}
 
+          {isMultiMode && (
+            <div className="field">
+              <span className="field-label">超级目标（可添加多个，点击时全部打开）</span>
+              <span className="field-hint">
+                每个目标可以是网页、目录、文件或应用，允许混合。启动时并发打开，互不影响。
+              </span>
+              <div className="multi-list">
+                {items.map((it, i) => {
+                  return (
+                    <div className="multi-item" key={i}>
+                      <div className="multi-item-head">
+                        <span className="multi-item-index">{i + 1}</span>
+                        <div className="multi-kind-picker">
+                          {SINGLE_KINDS.map((k) => {
+                            // 每个选项必须用自己类型的图标，否则四项都显示当前类型的图标
+                            const KindIcon = KIND_ICON[k];
+                            return (
+                              <button
+                                key={k}
+                                type="button"
+                                className={`multi-kind${it.kind === k ? " active" : ""}`}
+                                title={TARGET_KIND_LABEL[k]}
+                                onClick={() =>
+                                  setItems((prev) =>
+                                    prev.map((p, idx) => (idx === i ? { ...p, kind: k } : p)),
+                                  )
+                                }
+                              >
+                                <KindIcon size={13} />
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          className="multi-item-del"
+                          title="移除该目标"
+                          onClick={() => setItems((prev) => prev.filter((_, idx) => idx !== i))}
+                        >
+                          <IconTrash size={12} />
+                        </button>
+                      </div>
+                      <div className="multi-item-target">
+                        <input
+                          className="input"
+                          value={it.target}
+                          spellCheck={false}
+                          placeholder={
+                            it.kind === "url"
+                              ? "https://example.com"
+                              : it.kind === "dir"
+                                ? "D:\\Projects"
+                                : it.kind === "file"
+                                  ? "C:\\path\\to\\file.xlsx"
+                                  : "C:\\Program Files\\App\\app.exe"
+                          }
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, idx) =>
+                                idx === i ? { ...p, target: e.target.value } : p,
+                              ),
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="multi-item-pick"
+                          title={it.kind === "url" ? "网页链接无需浏览" : "浏览选择"}
+                          disabled={it.kind === "url"}
+                          onClick={() => void handlePickItem(i)}
+                        >
+                          <IconFolderOpen size={12} />
+                        </button>
+                      </div>
+                      {it.kind === "app" && (
+                        <input
+                          className="input multi-item-sub"
+                          value={it.argsText}
+                          spellCheck={false}
+                          placeholder="启动参数（可选），空格分隔"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, idx) =>
+                                idx === i ? { ...p, argsText: e.target.value } : p,
+                              ),
+                            )
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                className="tool-btn multi-add"
+                onClick={() =>
+                  setItems((prev) => [
+                    ...prev,
+                    {
+                      kind: "url",
+                      target: "",
+                      args: [],
+                      argsText: "",
+                      workDir: undefined,
+                    },
+                  ])
+                }
+              >
+                <IconPlus size={12} />
+                添加一个目标
+              </button>
+            </div>
+          )}
+
           <div className="field">
             <span className="field-label">按钮颜色</span>
-            <span className="field-hint">
-              {kind === "app"
-                ? "电脑应用类按钮默认使用橙青渐变底色，也可自行指定颜色。"
-                : "默认无底色；可按需为按钮添加一种颜色。"}
-            </span>
-            <div className="accent-picker">
-              {ACCENTS.map((a) => (
-                <button
-                  key={a}
-                  type="button"
-                  className={`accent-swatch ${a}${accent === a ? " selected" : ""}`}
-                  title={
-                    a === "default"
-                      ? kind === "app"
-                        ? "默认（应用按钮为橙青渐变）"
-                        : "默认（灰白，无底色）"
-                      : ACCENT_LABEL[a]
-                  }
-                  onClick={() => setAccent(a)}
-                >
-                  {accent === a && a !== "default" ? "✓" : null}
-                </button>
-              ))}
-            </div>
+            {isMultiMode ? (
+              <>
+                <span className="field-hint">超级按钮固定使用九彩背景色，不可更改。</span>
+                <div className="accent-picker">
+                  <span className="accent-swatch rainbow selected" title="九彩（超级按钮专用）">
+                    ✓
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="field-hint">
+                  {kind === "app"
+                    ? "电脑应用类按钮默认使用橙青渐变底色，也可自行指定颜色。"
+                    : "默认无底色；可按需为按钮添加一种颜色。"}
+                </span>
+                <div className="accent-picker">
+                  {ACCENTS.map((a) => (
+                    <button
+                      key={a}
+                      type="button"
+                      className={`accent-swatch ${a}${accent === a ? " selected" : ""}`}
+                      title={
+                        a === "default"
+                          ? kind === "app"
+                            ? "默认（应用按钮为橙青渐变）"
+                            : "默认（灰白，无底色）"
+                          : ACCENT_LABEL[a]
+                      }
+                      onClick={() => setAccent(a)}
+                    >
+                      {accent === a && a !== "default" ? "✓" : null}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
 
           <label className="field">
@@ -333,10 +572,10 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
               className="tool-btn"
               type="button"
               onClick={handleTest}
-              disabled={!target.trim()}
+              disabled={isMultiMode ? items.every((it) => !it.target.trim()) : !target.trim()}
             >
               <IconPlus size={12} />
-              立即测试打开
+              {isMultiMode ? "立即测试打开全部目标" : "立即测试打开"}
             </button>
           </div>
         </div>
@@ -350,9 +589,11 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
           )}
           <div className="spacer" />
           {dirty && <span className="save-indicator">未保存</span>}
-          <button className="tool-btn" onClick={handleProbe} disabled={probing || !target.trim()}>
-            {probing ? "校验中…" : "校验"}
-          </button>
+          {!isMultiMode && (
+            <button className="tool-btn" onClick={handleProbe} disabled={probing || !target.trim()}>
+              {probing ? "校验中…" : "校验"}
+            </button>
+          )}
           <button className="tool-btn primary" onClick={handleSave}>
             {mode === "create" ? "添加" : "保存"}
           </button>

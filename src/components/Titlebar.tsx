@@ -16,16 +16,24 @@ export function Titlebar() {
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
-    win.isMaximized().then(setMaximized).catch(() => {});
+    // 窗口透明 + CSS 圆角：最大化时贴满屏幕，去掉圆角避免四角露桌面
+    const sync = (v: boolean) => {
+      setMaximized(v);
+      document.body.classList.toggle("maximized", v);
+    };
+    win.isMaximized().then(sync).catch(() => {});
     win
       .onResized(() => {
-        win.isMaximized().then(setMaximized).catch(() => {});
+        win.isMaximized().then(sync).catch(() => {});
       })
       .then((fn) => {
         unlisten = fn;
       })
       .catch(() => {});
-    return () => unlisten?.();
+    return () => {
+      unlisten?.();
+      document.body.classList.remove("maximized");
+    };
   }, [win]);
 
   const onMinimize = () => void win.minimize();

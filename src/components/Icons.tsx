@@ -42,6 +42,13 @@ export const IconApp = ({ size = 18, className }: IconProps) => (
   </svg>
 );
 
+/** 超级按钮：多层堆叠，表示一次触发多个目标 */
+export const IconBolt = ({ size = 18, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z" />
+  </svg>
+);
+
 export const IconSearch = ({ size = 16, className }: IconProps) => (
   <svg {...base(size)} className={className}>
     <circle cx="11" cy="11" r="7" />
@@ -168,4 +175,5 @@ export const KIND_ICON = {
   dir: IconFolder,
   file: IconFile,
   app: IconApp,
+  multi: IconBolt,
 } as const;

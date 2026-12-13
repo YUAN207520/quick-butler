@@ -67,7 +67,15 @@ export function AppShell({
   const [autostart, setAutostartState] = useState(false);
   useEffect(() => {
     if (!editing) return;
-    void getAutostart().then(setAutostartState);
+    // 快速反复进出编辑模式时，先发的请求可能后返回并覆盖较新结果，
+    // 用一个失效标志丢弃过期响应
+    let stale = false;
+    void getAutostart().then((v) => {
+      if (!stale) setAutostartState(v);
+    });
+    return () => {
+      stale = true;
+    };
   }, [editing]);
 
   const handleToggleAutostart = useCallback(async () => {

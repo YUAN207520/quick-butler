@@ -19,11 +19,11 @@
         "minWidth": 780,
         "minHeight": 440,
         "decorations": false,
-        "transparent": false,
+        "transparent": true,
         "visible": false,
         "resizable": true,
         "center": true,
-        "dragDropEnabled": true
+        "dragDropEnabled": false
       }
     ],
     "security": {

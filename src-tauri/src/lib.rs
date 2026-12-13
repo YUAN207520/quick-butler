@@ -312,13 +312,22 @@ async fn save_config<R: Runtime>(app: AppHandle<R>, content: String) -> Result<(
     let path = config_file(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let tmp = path.with_extension("json.tmp");
-        {
+        // 写入失败时删除半成品临时文件，避免不断累积垃圾
+        let write = (|| -> Result<(), String> {
             let mut f = fs::File::create(&tmp).map_err(|e| format!("创建临时文件失败：{e}"))?;
             f.write_all(content.as_bytes())
                 .map_err(|e| format!("写入配置失败：{e}"))?;
-            f.sync_all().ok();
+            // 落盘失败说明数据可能未真正写入，继续 rename 会得到损坏的配置
+            f.sync_all().map_err(|e| format!("同步配置到磁盘失败：{e}"))
+        })();
+        if let Err(e) = write {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
         }
-        fs::rename(&tmp, &path).map_err(|e| format!("替换配置文件失败：{e}"))
+        fs::rename(&tmp, &path).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("替换配置文件失败：{e}")
+        })
     })
     .await
     .map_err(|e| format!("保存任务异常：{e}"))?
@@ -342,17 +351,47 @@ fn validated_config_path(raw: &str) -> Result<PathBuf, String> {
     if ext != "json" {
         return Err("仅允许 JSON 配置文件".to_string());
     }
-    let lower = trimmed.to_ascii_lowercase().replace('/', "\\");
+
     const DENIED: [&str; 4] = [
         "\\windows\\system32",
         "\\windows\\syswow64",
         "\\windows\\winsxs",
         "\\$recycle.bin",
     ];
-    if DENIED.iter().any(|p| lower.contains(p)) {
+    fn is_denied(p: &Path) -> bool {
+        // canonicalize 结果可能带 \\?\ 前缀，统一转小写后做子串匹配即可
+        let lower = p.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+        DENIED.iter().any(|d| lower.contains(d))
+    }
+    // 先按字面路径拦截一次，省掉明显的非法请求
+    if is_denied(&path) {
         return Err("不允许写入系统目录".to_string());
     }
-    Ok(path)
+    // 再解析真实路径：junction / 符号链接 / 8.3 短名（如 SYSTEM~1）
+    // 都能被 canonicalize 展开成最终长路径，防止通过别名绕过黑名单。
+    if let Ok(real) = fs::canonicalize(&path) {
+        if is_denied(&real) {
+            return Err("不允许写入系统目录".to_string());
+        }
+        return Ok(real);
+    }
+    // 目标文件尚不存在（导出场景）：校验父目录的真实路径
+    let real_parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| "路径无效".to_string())?;
+    match fs::canonicalize(real_parent) {
+        Ok(real_parent) => {
+            if is_denied(&real_parent) {
+                return Err("不允许写入系统目录".to_string());
+            }
+            let name = path.file_name().ok_or_else(|| "路径无效".to_string())?;
+            Ok(real_parent.join(name))
+        }
+        // 父目录不存在/无法解析：写入本来也会失败，直接拒绝，
+        // 避免尾随点空格等别名绕过黑名单
+        Err(_) => Err("目标目录不存在或不可访问".to_string()),
+    }
 }
 
 /// 把配置文本写到任意路径（导出用）。
@@ -694,7 +733,7 @@ mod tests {
         assert!(resolved.is_file());
     }
 
-#[test]
+    #[test]
     fn probe_rejects_bad_url_scheme() {
         let res = tauri::async_runtime::block_on(probe_target(LaunchRequest {
             kind: TargetKind::Url,
@@ -745,7 +784,7 @@ mod tests {
         assert_eq!(expand("C:\\a%b"), "C:\\a%b");
     }
 
-#[test]
+    #[test]
     fn expand_keeps_unknown_variable_text() {
         // 不存在的变量保留原文，避免路径中段被静默清空
         assert_eq!(expand("%THIS_VAR_SHOULD_NOT_EXIST_12345%\\x"), "%THIS_VAR_SHOULD_NOT_EXIST_12345%\\x");
@@ -763,7 +802,7 @@ mod tests {
         assert!(res.ok);
     }
 
-#[test]
+    #[test]
     fn non_exe_app_extension_detection() {
         // 记录扩展名判定逻辑：只有 exe/com 直接 spawn
         for name in ["a.exe", "a.com"] {
@@ -784,8 +823,13 @@ mod tests {
 
     #[test]
     fn validated_path_accepts_json() {
-        assert!(validated_config_path("D:\\backup\\quick-butler.json").is_ok());
-        assert!(validated_config_path("C:\\Users\\x\\Desktop\\配置.JSON").is_ok());
+        let tmp = std::env::temp_dir();
+        let backup = tmp.join("quick-butler-test").join("quick-butler.json");
+        let _ = fs::create_dir_all(backup.parent().unwrap());
+        assert!(validated_config_path(&backup.display().to_string()).is_ok());
+        // 大小写扩展名同样接受
+        let upper = tmp.join("quick-butler-test").join("配置.JSON");
+        assert!(validated_config_path(&upper.display().to_string()).is_ok());
     }
 
     #[test]
@@ -808,5 +852,19 @@ mod tests {
         assert!(validated_config_path("C:\\Windows\\System32\\evil.json").is_err());
         assert!(validated_config_path("C:/Windows/System32/evil.json").is_err());
         assert!(validated_config_path("C:\\Windows\\SysWOW64\\x.json").is_err());
+    }
+
+    #[test]
+    fn validated_path_rejects_traversal_into_system_dirs() {
+        // `..` 未在字面路径上展开时，靠 canonicalize 解析父目录兜底
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+        let traversal = format!("{windir}\\..\\Windows\\System32\\evil.json");
+        assert!(validated_config_path(&traversal).is_err());
+    }
+
+    #[test]
+    fn validated_path_rejects_missing_parent_dir() {
+        // 父目录不存在时直接拒绝，避免靠别名/尾随点绕过黑名单
+        assert!(validated_config_path("Z:\\no\\such\\dir\\a.json").is_err());
     }
 }

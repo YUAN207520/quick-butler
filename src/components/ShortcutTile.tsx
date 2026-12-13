@@ -43,9 +43,15 @@ export const ShortcutTile = memo(function ShortcutTile({
   onDragOver,
   onDragEnd,
 }: Props) {
-  // 电脑应用类按钮默认使用橙青渐变底；用户显式选的颜色优先
+  // 超级按钮固定九彩；电脑应用类按钮默认橙青渐变；用户显式选的颜色优先
   const accent: string =
-    button.accent !== "default" ? button.accent : button.kind === "app" ? "app" : "";
+    button.kind === "multi"
+      ? "rainbow"
+      : button.accent !== "default"
+        ? button.accent
+        : button.kind === "app"
+          ? "app"
+          : "";
   const accentClass = accent ? ` accent-${accent}` : "";
 
   // 拖拽落点指示：在目标格子顶部/末尾画线，纯 CSS 伪元素实现，不插入 DOM 避免布局抖动
@@ -105,13 +111,15 @@ export const ShortcutTile = memo(function ShortcutTile({
       title={
         editing
           ? `编辑：${button.label}`
-          : `${button.label}\n${button.target || "未配置目标"}`
+          : button.kind === "multi"
+            ? `${button.label}\n超级按钮：一次打开 ${button.items.filter((i) => i.target.trim()).length} 个目标${button.note ? `\n${button.note}` : ""}`
+            : `${button.label}\n${button.target || "未配置目标"}`
       }
       draggable={editing && sortable}
       onClick={() => (editing ? onEdit(groupId, button) : onLaunch(groupId, button))}
       onContextMenu={(e) => {
         e.preventDefault();
-        // 右键菜单属于编辑能力，非编辑模式不得绕过编辑模式入口直接增删改
+        // 右键菜单属于编辑能力，非编辑模式不提供
         if (!editing) return;
         openContextMenu(e.clientX, e.clientY, menuItems);
       }}

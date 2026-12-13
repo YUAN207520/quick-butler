@@ -1,7 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { useConfigStore } from "../store/configStore";
-
-const DEFAULT_DESIGNER = "Zheng Zhongping";
+import { DEFAULT_DESIGNER } from "../types/config";
 
 /** 顶部「超级快捷键合集」横幅 + 设计者署名。 */
 export const Banner = memo(function Banner() {

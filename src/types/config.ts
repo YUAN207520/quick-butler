@@ -1,7 +1,11 @@
 import { z } from "zod";
 
-/** 按钮可执行目标的类型 */
-export const targetKindSchema = z.enum(["url", "dir", "file", "app"]);
+/** 单个可执行目标的类型（超级按钮的成员只能是这四种） */
+export const singleKindSchema = z.enum(["url", "dir", "file", "app"]);
+export type SingleKind = z.infer<typeof singleKindSchema>;
+
+/** 按钮可执行目标的类型；multi = 超级按钮，一次打开多个目标 */
+export const targetKindSchema = z.enum(["url", "dir", "file", "app", "multi"]);
 export type TargetKind = z.infer<typeof targetKindSchema>;
 
 export const TARGET_KIND_LABEL: Record<TargetKind, string> = {
@@ -9,9 +13,11 @@ export const TARGET_KIND_LABEL: Record<TargetKind, string> = {
   dir: "本地目录",
   file: "本地文件",
   app: "电脑应用",
+  multi: "超级按钮",
 };
 
-/** 按钮强调色。除默认灰白外，可自定义纯色或渐变色。 */
+/** 按钮强调色。除默认灰白外，可自定义纯色或渐变色。
+ *  rainbow 为超级按钮专用的九彩渐变，用户不可更改。 */
 export const accentSchema = z.enum([
   "default",
   "green",
@@ -21,6 +27,7 @@ export const accentSchema = z.enum([
   "red",
   "pink",
   "cyan",
+  "rainbow",
 ]);
 export type Accent = z.infer<typeof accentSchema>;
 
@@ -33,7 +40,17 @@ export const ACCENT_LABEL: Record<Accent, string> = {
   red: "红色",
   pink: "粉色",
   cyan: "青色",
+  rainbow: "九彩（超级按钮）",
 };
+
+/** 超级按钮的单个成员目标 */
+export const multiItemSchema = z.object({
+  kind: singleKindSchema,
+  target: z.string(),
+  args: z.array(z.string()).default([]),
+  workDir: z.string().optional(),
+});
+export type MultiItem = z.infer<typeof multiItemSchema>;
 
 export const buttonSchema = z.object({
   id: z.string().min(1),
@@ -42,6 +59,8 @@ export const buttonSchema = z.object({
   target: z.string(),
   args: z.array(z.string()).default([]),
   workDir: z.string().optional(),
+  /** 超级按钮（kind=multi）的目标列表；其他类型忽略此字段 */
+  items: z.array(multiItemSchema).default([]),
   accent: accentSchema.default("default"),
   note: z.string().max(200).optional(),
   /** 删除按钮后原位保留的空白占位，不参与容量计数，新增按钮会优先回填 */
@@ -63,6 +82,7 @@ export const createPlaceholder = (id: string): ShortcutButton => ({
   kind: "url",
   target: "",
   args: [],
+  items: [],
   accent: "default",
   placeholder: true,
 });
@@ -86,6 +106,8 @@ export const appConfigSchema = z.object({
   designer: z.string().max(60).default("Zheng Zhongping"),
   /** 至少保留一个分组：空配置会让主界面无任何可操作区域，用户无法自行恢复 */
   groups: z.array(groupSchema).min(1),
+  /** 已执行的一次性迁移 id，避免每次启动重复改写用户配置 */
+  migrations: z.array(z.string()).default([]),
   /** 最后一次写入时间戳（毫秒）。用于在磁盘文件与 localStorage 热备份之间选择较新者；
    *  可选字段，兼容旧版本数据。 */
   savedAt: z.number().int().nonnegative().optional(),
@@ -93,3 +115,6 @@ export const appConfigSchema = z.object({
 export type AppConfig = z.infer<typeof appConfigSchema>;
 
 export const CONFIG_VERSION = 1 as const;
+
+/** 默认署名，用于新配置与清空署名后的回填 */
+export const DEFAULT_DESIGNER = "Zheng Zhongping";

@@ -1,16 +1,28 @@
-import type { AppConfig, ShortcutButton, TargetKind } from "../types/config";
-
-let seq = 0;
-const newId = (prefix = "b") =>
-  `${prefix}_${Date.now().toString(36)}_${(seq++).toString(36)}`;
+import type { AppConfig, ShortcutButton, SingleKind, TargetKind } from "../types/config";
+import { makeId } from "./id";
 
 const b = (label: string, kind: TargetKind, target: string): ShortcutButton => ({
-  id: newId(),
+  id: makeId("b"),
   label,
   kind,
   target,
   args: [],
+  items: [],
   accent: "default",
+});
+
+/** 超级按钮：一次打开多个目标，固定九彩配色 */
+const superButton = (
+  label: string,
+  items: { kind: SingleKind; target: string }[],
+): ShortcutButton => ({
+  id: makeId("b"),
+  label,
+  kind: "multi",
+  target: "",
+  args: [],
+  items: items.map((it) => ({ kind: it.kind, target: it.target, args: [] })),
+  accent: "rainbow",
 });
 
 /**
@@ -27,6 +39,7 @@ const b = (label: string, kind: TargetKind, target: string): ShortcutButton => (
 export const createDefaultConfig = (): AppConfig => ({
   version: 1,
   designer: "Zheng Zhongping",
+  migrations: ["2026-12-super-buttons"],
   groups: [
     {
       id: "group_life",
@@ -68,8 +81,15 @@ export const createDefaultConfig = (): AppConfig => ({
         b("任务清单", "file", "%USERPROFILE%\\Documents\\任务清单.md"),
         b("工时填报", "url", "https://oa.example.com/"),
         b("通义千问", "url", "https://tongyi.aliyun.com/"),
-        b("Kimi", "url", "https://kimi.moonshot.cn/"),
-        b("项目测试", "app", "%WINDIR%\\System32\\notepad.exe"),
+        superButton("超级办公", [
+          { kind: "url", target: "https://kimi.moonshot.cn/" },
+          { kind: "url", target: "https://www.notion.so/" },
+        ]),
+        superButton("超级开发", [
+          { kind: "app", target: "%WINDIR%\\System32\\notepad.exe" },
+          { kind: "app", target: "%WINDIR%\\System32\\cmd.exe" },
+          { kind: "dir", target: "%USERPROFILE%\\Documents" },
+        ]),
       ],
     },
     {
@@ -95,8 +115,15 @@ export const createDefaultConfig = (): AppConfig => ({
         b("高温补贴", "file", "%USERPROFILE%\\Documents\\高温补贴.xlsx"),
         b("高温测试", "url", "https://www.baidu.com/"),
         b("桌面", "dir", "%USERPROFILE%\\Desktop"),
-        b("下载", "dir", "%USERPROFILE%\\Downloads"),
-        b("图片", "dir", "%USERPROFILE%\\Pictures"),
+        superButton("超级调试", [
+          { kind: "app", target: "%WINDIR%\\System32\\cmd.exe" },
+          { kind: "dir", target: "%USERPROFILE%\\Downloads" },
+        ]),
+        superButton("超级资料", [
+          { kind: "dir", target: "%USERPROFILE%\\Pictures" },
+          { kind: "dir", target: "%USERPROFILE%\\Documents" },
+          { kind: "url", target: "https://www.baidu.com/" },
+        ]),
       ],
     },
     {

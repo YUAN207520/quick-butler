@@ -7,6 +7,7 @@ import {
   isPlaceholder,
 } from "../types/config";
 import { createDefaultConfig } from "../lib/defaults";
+import { makeId } from "../lib/id";
 import { loadConfig, readConfigCache, saveConfig, writeConfigCache } from "../lib/persist";
 
 export type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
@@ -77,14 +78,6 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let saveChain: Promise<void> = Promise.resolve();
 /** 链上是否还有一次待写（多次变更合并成一次落盘） */
 let pendingSave = false;
-/** 单调递增序号，保证同一毫秒内生成的 id 也不碰撞 */
-let idSeq = 0;
-
-/** 生成按钮/占位符 id：时间戳 + 递增序号 + 随机后缀，碰撞概率可忽略 */
-const makeId = (prefix: string) =>
-  `${prefix}_${Date.now().toString(36)}_${(idSeq++).toString(36)}_${Math.random()
-    .toString(36)
-    .slice(2, 8)}`;
 
 export const useConfigStore = create<ConfigState>()(
   immer((set, get) => {
@@ -226,6 +219,8 @@ export const useConfigStore = create<ConfigState>()(
             target: src.target,
             args: [...src.args],
             workDir: src.workDir,
+            // 超级按钮的成员需深拷贝，避免剪贴板与源按钮共享同一 items 数组
+            items: src.items.map((it) => ({ ...it, args: [...it.args] })),
             accent: src.accent,
             note: src.note,
           };

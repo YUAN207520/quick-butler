@@ -34,11 +34,31 @@ body,
   margin: 0;
 }
 
+/* 窗口是透明的，四周圆角由页面自己绘制。
+   Windows 对不透明无边框窗口会用 DirectFlip 直通呈现，
+   页面出现动画/新合成层时呈现模式切换的那一帧会绕过 DWM 圆角裁剪，
+   表现为「弹窗瞬间闪尖角」。透明窗口始终走合成路径，不再有该切换。 */
+html,
+body {
+  background: transparent;
+}
+
 body {
   overflow: hidden;
-  background: var(--pink-bg);
   color: var(--ink);
   user-select: none;
+}
+
+#root {
+  border-radius: 10px;
+  overflow: hidden;
+  /* 兜底底色：.app-shell 自身已有完整背景，这里避免透明窗口边缘漏出桌面 */
+  background: var(--pink-bg);
+}
+
+/* 最大化时不需要圆角，贴满屏幕 */
+body.maximized #root {
+  border-radius: 0;
 }
 
 button,
@@ -772,6 +792,28 @@ textarea {
   text-shadow: 0 1px 1px rgba(0, 50, 55, 0.45);
 }
 
+/* 超级按钮专用九彩渐变：固定不可更改 */
+.shortcut.accent-rainbow {
+  --sc-border: #6a5a86;
+  --sc-edge: #5b4d74;
+  --sc-ink: #fff;
+  --sc-shadow: rgba(60, 40, 90, 0.42);
+  text-shadow:
+    0 1px 1px rgba(40, 20, 60, 0.55),
+    0 0 6px rgba(255, 255, 255, 0.35);
+  background: linear-gradient(
+    135deg,
+    #ff6b6b 0%,
+    #ff9f45 14%,
+    #ffd93d 28%,
+    #6bd968 42%,
+    #3ec9c4 56%,
+    #4aa8e8 70%,
+    #8a6fe8 84%,
+    #e86fc4 100%
+  );
+}
+
 /* 电脑应用类按钮的默认底色：浅色橙青上下渐变（覆盖默认纵向渐变） */
 .shortcut.accent-app {
   --sc-border: #8fb8b4;
@@ -794,7 +836,8 @@ textarea {
 .shortcut.accent-purple:active,
 .shortcut.accent-red:active,
 .shortcut.accent-pink:active,
-.shortcut.accent-cyan:active {
+.shortcut.accent-cyan:active,
+.shortcut.accent-rainbow:active {
   box-shadow:
     inset 0 3px 7px rgba(0, 0, 0, 0.5),
     inset 0 1px 2px rgba(0, 0, 0, 0.4),
@@ -848,11 +891,13 @@ textarea {
 }
 
 /* ============ 抽屉编辑器 ============ */
+/* 不使用 backdrop-filter：它会为遮罩新建合成层，
+   WebView2 重建 DirectComposition 表面时 DWM 会重算窗口样式，
+   导致无边框窗口的四角在打开抽屉的瞬间闪出直角。 */
 .drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(52, 28, 42, 0.32);
-  backdrop-filter: blur(1.5px);
+  background: rgba(52, 28, 42, 0.38);
   z-index: 40;
   animation: fade-in 0.16s ease;
 }
@@ -1088,6 +1133,158 @@ textarea {
   background: linear-gradient(180deg, #43cbd4, #0e8894);
 }
 
+/* 九彩渐变：超级按钮专用，不可更改 */
+.accent-swatch.rainbow {
+  background: linear-gradient(
+    135deg,
+    #ff6b6b 0%,
+    #ff9f45 14%,
+    #ffd93d 28%,
+    #6bd968 42%,
+    #3ec9c4 56%,
+    #4aa8e8 70%,
+    #8a6fe8 84%,
+    #e86fc4 100%
+  );
+  cursor: default;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* ---- 超级按钮多目标编辑 ---- */
+.multi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.multi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid #ecd8e3;
+}
+
+.multi-item-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.multi-item-index {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #d96f9f, #a25fce);
+  flex: 0 0 auto;
+}
+
+.multi-kind-picker {
+  display: flex;
+  gap: 2px;
+  flex: 1;
+}
+
+.multi-kind {
+  width: 24px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #e0cbd8;
+  border-radius: 5px;
+  background: #fff;
+  color: #7a6572;
+  cursor: pointer;
+  padding: 0;
+}
+
+.multi-kind:hover {
+  background: #fdf3f8;
+}
+
+.multi-kind.active {
+  background: linear-gradient(135deg, #f3a9cb, #d96f9f);
+  border-color: #c25c8c;
+  color: #fff;
+}
+
+.multi-item-del {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #e8c0c0;
+  border-radius: 5px;
+  background: #fff;
+  color: #b45555;
+  cursor: pointer;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.multi-item-del:hover {
+  background: #fdeaea;
+}
+
+/* 目标输入框 + 紧随其后的测试打开按钮 */
+.multi-item-target {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.multi-item-target .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 单条目标的浏览选择按钮（紧跟输入框） */
+.multi-item-pick {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #bcd0e8;
+  border-radius: 5px;
+  background: #fff;
+  color: #3d6f9e;
+  cursor: pointer;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.multi-item-pick:hover:not(:disabled) {
+  background: #eaf2fb;
+}
+
+.multi-item-pick:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.multi-item .input {
+  width: 100%;
+}
+
+.multi-item-sub {
+  font-size: 10px;
+}
+
+.multi-add {
+  margin-top: 6px;
+  align-self: flex-start;
+}
+
 /* 抽屉底部 */
 .drawer-footer {
   flex: 0 0 auto;
@@ -1108,11 +1305,11 @@ textarea {
 }
 
 /* ============ 确认对话框 ============ */
+/* 同 .drawer-backdrop：backdrop-filter 会触发合成分层重建，导致圆角闪直角 */
 .confirm-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(52, 28, 42, 0.34);
-  backdrop-filter: blur(1.5px);
+  background: rgba(52, 28, 42, 0.4);
   z-index: 70;
   animation: fade-in 0.14s ease;
 }
