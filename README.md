@@ -192,14 +192,26 @@ gh run list --workflow=Release --limit 3
 私钥存放在其 HSM 中，CI 不接触私钥，因此仓库无需保管任何密钥。
 
 1. 在 https://signpath.io/sign-up 注册，再通过 https://signpath.org/apply 提交 OSS 申请
-2. 审核通过后，在 SignPath 控制台创建项目并记录四个 slug
+2. 审核通过后，在 SignPath 控制台创建项目，记下项目、签名策略、产物配置三个 slug
 3. 生成 **submitter** 权限的 API Token
-4. 在仓库 Settings → Secrets and variables → Actions 添加：
-   - `SIGNPATH_API_TOKEN`
-   - `SIGNPATH_ORGANIZATION_ID`
+4. 在仓库 Settings → Secrets and variables → Actions 配置：
+
+   **Secrets**（必填）：
+
+   | 名称 | 内容 |
+   |---|---|
+   | `SIGNPATH_API_TOKEN` | 上一步生成的 API Token |
+   | `SIGNPATH_ORGANIZATION_ID` | SignPath 组织 UUID |
+
+   **Variables**（选填，留空则用工作流内的默认值）：
+
+   | 名称 | 默认值 |
+   |---|---|
+   | `SIGNPATH_PROJECT_SLUG` | `quick-butler` |
+   | `SIGNPATH_POLICY_SLUG` | `release-signing` |
+   | `SIGNPATH_ARTIFACT_CONFIG` | `nsis-installer` |
+
 5. 在 SignPath 控制台把 `GitHub.com` 加为 Trusted Build System
-6. 把 `.github/workflows/release.yml` 中三处 slug 改为实际值：
-   `project-slug`、`signing-policy-slug`、`artifact-configuration-slug`
 
 未配置 `SIGNPATH_API_TOKEN` 时签名步骤自动跳过，发布流程照常完成。
 
