@@ -1,0 +1,129 @@
+name: Release
+
+# 仅 tag 推送触发：保证发布产物确实由仓库代码构建，
+# 也是接入 SignPath 这类「可信构建」签名服务的前提。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "已有 tag（如 v1.0.3）"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 构建 Windows 安装包
+    runs-on: windows-latest
+    env:
+      # 为空说明尚未接入 SignPath，签名步骤会自动跳过
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 Rust 构建产物
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: 安装依赖
+        run: npm ci
+
+      # beforeBuildCommand 会自动执行 tsc + vite build
+      - name: 构建安装包
+        run: npm run tauri build
+
+      # GitHub Releases 会截断非 ASCII 文件名（快捷管家_1.0.3_x64-setup.exe
+      # 被存成 _1.0.3_x64-setup.exe），上传前先改为 ASCII 名
+      - name: 规范产物文件名
+        id: asset
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag -replace '^v', ''
+          $src = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" |
+                 Where-Object { $_.Name -like "*$ver*" } | Select-Object -First 1
+          if (-not $src) { throw "未找到 $ver 的安装包" }
+          $dst = "quick-butler_${ver}_x64-setup.exe"
+          Copy-Item $src.FullName $dst
+          "path=$dst" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Output "产物: $dst ($([math]::Round((Get-Item $dst).Length/1MB,2)) MB)"
+
+      - name: 上传待签名产物
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-installer
+          path: ${{ steps.asset.outputs.path }}
+
+      # ── SignPath 开源免费签名 ──────────────────────────────────
+      # 审核通过后填写下列 slug（见 README「代码签名」一节）：
+      #   project-slug                 SignPath 中的项目标识
+      #   signing-policy-slug          签名策略
+      #   artifact-configuration-slug  产物配置（决定签哪些文件）
+      #
+      # 注意：这里只签 NSIS 安装包本身。安装包内嵌的主程序
+      # quick-butler.exe 不会被单独签名——用户下载双击时看到的是
+      # 安装包的签名，足以消除 SmartScreen「未知发布者」提示。
+      - name: 提交签名请求
+        id: sign
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: quick-butler
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: nsis-installer
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: 用签名产物替换原文件
+        if: steps.sign.outcome == 'success'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem "signed/*.exe" | Select-Object -First 1
+          if (-not $signed) { throw "签名产物为空" }
+          Copy-Item $signed.FullName "${{ steps.asset.outputs.path }}" -Force
+          Write-Output "已替换为签名产物: $($signed.Name)"
+
+      - name: 校验产物签名状态
+        shell: pwsh
+        run: |
+          $asset = "${{ steps.asset.outputs.path }}"
+          $sig = Get-AuthenticodeSignature $asset
+          Write-Output "== $asset =="
+          Write-Output "状态: $($sig.Status)"
+          if ($sig.Status -ne 'NotSigned') {
+            Write-Output "发布者: $($sig.SignerCertificate.Subject)"
+          } else {
+            Write-Output "未签名（SignPath 未接入），继续发布"
+          }
+
+      - name: 创建 Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $asset = "${{ steps.asset.outputs.path }}"
+          # Release 说明随版本维护在仓库里，便于审阅历史
+          if (-not (Test-Path "RELEASE_NOTES.md")) { throw "缺少 RELEASE_NOTES.md" }
+          gh release create $tag $asset --title "快捷管家 $tag" --notes-file "RELEASE_NOTES.md"

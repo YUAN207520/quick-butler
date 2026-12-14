@@ -132,7 +132,7 @@ npm run tauri build
 
 ### 发布版本
 
-发布流程：改版本号 → 提交 → 打 tag → 推送 → 建 Release 并上传安装包。
+发布由 GitHub Actions 自动完成，本地只需改版本号并打 tag。
 
 **1. 同步版本号（三处必须一致）**
 
@@ -141,26 +141,73 @@ npm run tauri build
 # 安装包文件名取自 tauri.conf.json 的 version
 ```
 
-**2. 打包并提交**
+`src-tauri/Cargo.lock` 在下次构建时自动跟随，无需手改。
+
+**2. 更新 `RELEASE_NOTES.md`**
+
+该文件会作为 GitHub Release 的正文，发布前改为本次实际改动。
+
+**3. 提交并打 tag**
 
 ```bash
-npm run bundle
 git add -A && git commit -m "chore: 发布 vX.Y.Z"
 git tag -a vX.Y.Z -m "vX.Y.Z"
-```
-
-**3. 推送代码与 tag**
-
-```bash
 git push origin master && git push origin vX.Y.Z
 ```
 
-**4. 用 gh 发布**
+**4. 等待自动发布**
+
+推送 tag 后 `.github/workflows/release.yml` 自动执行：
+
+1. `windows-latest` 上构建 NSIS 安装包
+2. 重命名为 ASCII 名（GitHub Releases 会截断中文文件名）
+3. 若配置了 SignPath，提交签名并替换为已签产物
+4. 打印产物签名状态
+5. 用 `gh release create` 创建 Release 并上传安装包
+
+可在 Actions 页面查看进度，或本地查询：
 
 ```bash
-gh release create vX.Y.Z "src-tauri/target/release/bundle/nsis/快捷管家_X.Y.Z_x64-setup.exe" \
-  --title "快捷管家 vX.Y.Z" --notes-file RELEASE_NOTES.md
+gh run list --workflow=Release --limit 3
 ```
+
+> 手动打包 `npm run bundle` 仅用于本地验证，不再用于发版。
+
+### 代码签名
+
+当前安装包**未做代码签名**，首次运行会出现 SmartScreen「未知发布者」提示。
+消除该提示有两条路：
+
+| 方案 | 效果 | 成本 |
+|---|---|---|
+| 开源免费签名（SignPath Foundation） | 公共信任证书，无警告 | 免费，需审核 |
+| 商业代码签名证书 | 同上 | OV 约 ¥1000–3000/年，EV 更高 |
+
+**自签名证书不可行**：证书不在用户信任库时验证结果是「不受信任的根证书」，
+与完全不签名无异，还要诱导用户手动信任根证书，风险大于收益。
+
+#### 接入 SignPath
+
+[SignPath Foundation](https://signpath.org/) 为开源项目免费提供代码签名。
+私钥存放在其 HSM 中，CI 不接触私钥，因此仓库无需保管任何密钥。
+
+1. 在 https://signpath.io/sign-up 注册，再通过 https://signpath.org/apply 提交 OSS 申请
+2. 审核通过后，在 SignPath 控制台创建项目并记录四个 slug
+3. 生成 **submitter** 权限的 API Token
+4. 在仓库 Settings → Secrets and variables → Actions 添加：
+   - `SIGNPATH_API_TOKEN`
+   - `SIGNPATH_ORGANIZATION_ID`
+5. 在 SignPath 控制台把 `GitHub.com` 加为 Trusted Build System
+6. 把 `.github/workflows/release.yml` 中三处 slug 改为实际值：
+   `project-slug`、`signing-policy-slug`、`artifact-configuration-slug`
+
+未配置 `SIGNPATH_API_TOKEN` 时签名步骤自动跳过，发布流程照常完成。
+
+**已知限制**：签名对象是 NSIS 安装包本身。安装包内嵌的主程序
+`quick-butler.exe` 不会被单独签名，因此安装后在 exe 属性里看不到签名信息，
+但下载双击安装包时已能显示「已验证的发布者」，SmartScreen 提示消失。
+若要连内层 exe 一起签，需在 SignPath 配置嵌套 artifact configuration
+并自定义 NSIS 脚本，复杂度显著上升。
 
 #### 本机环境要点
 
@@ -189,15 +236,15 @@ git config http.curloptResolve "github.com:443:<可达IP>"
 `api.github.com` 与 `uploads.github.com` 不受影响，`gh` 的 API 调用正常。
 
 **附件命名**：GitHub Releases 会截断非 ASCII 文件名（`快捷管家_1.0.3_x64-setup.exe`
-被存成 `_1.0.3_x64-setup.exe`）。上传前先复制为 ASCII 名：
+被存成 `_1.0.3_x64-setup.exe`）。CI 工作流已自动改为 ASCII 名；
+若需手动上传，先复制为 ASCII 名：
 
 ```bash
 cp "src-tauri/target/release/bundle/nsis/快捷管家_X.Y.Z_x64-setup.exe" \
    "$TEMP/quick-butler_X.Y.Z_x64-setup.exe"
 ```
 
-**仓库可见性**：仓库当前为 **private**，Release 与安装包仅本账号可见；
-对外分发前需将仓库改为 public，或另行传递安装包。
+**仓库可见性**：仓库已设为 **public**，Release 与安装包对外可见。
 
 ---
 
