@@ -145,13 +145,29 @@ jobs:
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
           $asset = "${{ steps.asset.outputs.path }}"
-          # Release 说明随版本维护在仓库里，便于审阅历史
-          if (-not (Test-Path "RELEASE_NOTES.md")) { throw "缺少 RELEASE_NOTES.md" }
+
           # 手动重跑同一 tag 时 Release 可能已存在，此时只替换附件
-          $exists = gh release view $tag --json tagName 2>$null
-          if ($LASTEXITCODE -eq 0 -and $exists) {
+          $view = gh release view $tag --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0 -and $view) {
             Write-Output "Release $tag 已存在，替换附件"
             gh release upload $tag $asset --clobber
-          } else {
-            gh release create $tag $asset --title "快捷管家 $tag" --notes-file "RELEASE_NOTES.md"
+            exit 0
           }
+
+          # 新建 Release 需要说明文件。注意 checkout 的是 tag，
+          # 若该 tag 早于 RELEASE_NOTES.md 的引入则取不到；
+          # 此时回落到从默认分支读取，避免发布流程因文档缺失中断。
+          if (-not (Test-Path "RELEASE_NOTES.md")) {
+            Write-Output "当前 tag 内无 RELEASE_NOTES.md，从默认分支读取"
+            $branch = "${{ github.event.repository.default_branch }}"
+            gh api "repos/${{ github.repository }}/contents/RELEASE_NOTES.md?ref=$branch" `
+              --jq .content | ForEach-Object {
+                [IO.File]::WriteAllText("notes.tmp.md", [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_)))
+              }
+            if (-not (Test-Path "notes.tmp.md")) { throw "无法获取 Release 说明" }
+            $notesFile = "notes.tmp.md"
+          } else {
+            $notesFile = "RELEASE_NOTES.md"
+          }
+
+          gh release create $tag $asset --title "快捷管家 $tag" --notes-file $notesFile
