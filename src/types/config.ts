@@ -87,7 +87,8 @@ export const buttonSchema = z.object({
   items: z.array(multiItemSchema).default([]),
   accent: accentSchema.default("default"),
   note: z.string().optional(),
-  /** 删除按钮后原位保留的空白占位，不参与容量计数，新增按钮会优先回填 */
+  /** 删除按钮后原位保留的空白占位：占据格子但不算真实按钮（计数时排除），
+   *  新增按钮会优先回填它 */
   placeholder: z.boolean().optional(),
 });
 export type ShortcutButton = z.infer<typeof buttonSchema>;
@@ -136,7 +137,10 @@ export const appConfigSchema = z.object({
   /** 至少保留一个分组：空配置会让主界面无任何可操作区域，用户无法自行恢复。
    *  这是结构性问题，保留拒绝（导入空数组时给出明确错误而非静默清空）。 */
   groups: z.array(groupSchema).min(1),
-  /** 已执行的一次性迁移 id，避免每次启动重复改写用户配置 */
+  /** 预留字段：当前没有任何代码读取或写入该数组。
+   *  历史设计用于记录已执行的一次性迁移，现已改为在 loadConfig 中对
+   *  署名等字段做幂等比较（见 persist.ts 的 postProcessConfig）。
+   *  保留字段是为了不破坏旧配置文件的校验。 */
   migrations: z.array(z.string()).default([]),
   /** 最后一次写入时间戳（毫秒）。用于在磁盘文件与 localStorage 热备份之间选择较新者；
    *  可选字段，兼容旧版本数据。 */

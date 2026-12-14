@@ -58,12 +58,29 @@ export function normalizeConfig(config: AppConfig): AppConfig {
     if (metaChanged) changed = true;
 
     const capacity = columns * GROUP_ROWS;
-    // 超容量时优先保留真实按钮，其次才是占位符，避免被占位符挤掉用户数据
+    // 超容量时优先丢弃占位符，其次是真实按钮，且始终从尾部丢弃：
+    // 不能把真实按钮整体前移重组，否则用户精心排列的网格位置会被静默打乱
+    // （normalize 的改动会立即落盘，原布局不可恢复）。
     let kept = group.buttons;
     if (kept.length > capacity) {
-      const real = kept.filter((b) => !isPlaceholder(b));
-      const pads = kept.filter((b) => isPlaceholder(b));
-      kept = [...real, ...pads].slice(0, capacity);
+      const drop = kept.length - capacity;
+      const keep = kept.map(() => true);
+      let remaining = drop;
+      // 第一轮：从尾部丢占位
+      for (let i = kept.length - 1; i >= 0 && remaining > 0; i--) {
+        if (isPlaceholder(kept[i]!)) {
+          keep[i] = false;
+          remaining--;
+        }
+      }
+      // 第二轮：占位不够丢时，才从尾部丢真实按钮
+      for (let i = kept.length - 1; i >= 0 && remaining > 0; i--) {
+        if (keep[i]) {
+          keep[i] = false;
+          remaining--;
+        }
+      }
+      kept = kept.filter((_, i) => keep[i]);
       changed = true;
     }
 

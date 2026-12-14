@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useConfigStore } from "../store/configStore";
 import {
   GROUP_ROWS,
+  MAX_MULTI_ITEMS,
   createPlaceholder,
   groupCapacity,
   isPlaceholder,
@@ -133,6 +134,27 @@ describe("updateButton", () => {
     reset(configOf([group("g1", [button("a")])]));
     expect(() => state().updateButton("nope", "a", { label: "x" })).not.toThrow();
   });
+
+  it("超级按钮成员超上限时当场截断，不等下次启动 normalize", () => {
+    // 本次会话内点击就会并发打开全部成员，因此必须写入前立即截断
+    const tooMany = Array.from({ length: MAX_MULTI_ITEMS + 3 }, (_, i) => ({
+      kind: "url" as const,
+      target: `https://example.com/${i}`,
+      args: [],
+    }));
+    reset(configOf([group("g1", [{ ...button("m1"), kind: "multi", target: "", items: [] }], 2)]));
+    state().updateButton("g1", "m1", { items: tooMany });
+    const items = groupById("g1").buttons[0]!.items;
+    expect(items).toHaveLength(MAX_MULTI_ITEMS);
+    expect(items[0]!.target).toBe("https://example.com/0");
+  });
+
+  it("成员数在上限内时原样写入", () => {
+    const items = [{ kind: "url" as const, target: "https://a.example/", args: [] }];
+    reset(configOf([group("g1", [{ ...button("m1"), kind: "multi", target: "", items: [] }], 2)]));
+    state().updateButton("g1", "m1", { items });
+    expect(groupById("g1").buttons[0]!.items).toHaveLength(1);
+  });
 });
 
 describe("removeButton", () => {
@@ -252,6 +274,14 @@ describe("moveButton", () => {
     reset(configOf([group("g1", [button("a")]), group("g2", [])]));
     expect(state().moveButton("g1", "missing", "g2", 0)).toBe(false);
     expect(groupById("g1").buttons[0]!.id).toBe("a");
+    expect(groupById("g2").buttons).toHaveLength(0);
+  });
+
+  it("占位符不能作为移动源", () => {
+    // 占位符在界面上不可拖拽；若被当作源按钮，会把它从原位摘走来「移动」一个空槽
+    reset(configOf([group("g1", [createPlaceholder("ph1"), button("a")]), group("g2", [])]));
+    expect(state().moveButton("g1", "ph1", "g2", 0)).toBe(false);
+    expect(isPlaceholder(groupById("g1").buttons[0]!)).toBe(true);
     expect(groupById("g2").buttons).toHaveLength(0);
   });
 });

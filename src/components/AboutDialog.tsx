@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { IconClose, IconExternal, IconInfo, IconRefresh } from "./Icons";
 import { CURRENT_VERSION, checkForUpdate, releasesPageUrl, repoUrl } from "../lib/update";
 import { launchTarget } from "../lib/ipc";
+import { isTopEscOwner, pushEscOwner, removeEscOwner } from "../lib/escStack";
+import { isConfirmOpen } from "./ConfirmDialog";
 
 /**
  * 关于对话框：版本号、简单介绍、开源说明、更新检查。
@@ -74,11 +76,19 @@ export function AboutDialog({
   }, []);
 
   useEffect(() => {
+    // 与 ButtonEditor 共存时只让最上层响应 Escape；
+    // 确认框（如关闭前保存失败的提示）压在关于框之上时也不能一起关掉
+    const owner = pushEscOwner();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      if (isConfirmOpen()) return;
+      if (isTopEscOwner(owner)) onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      removeEscOwner(owner);
+    };
   }, [onClose]);
 
   return (

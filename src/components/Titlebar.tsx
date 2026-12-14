@@ -44,8 +44,7 @@ export function Titlebar() {
   const onClose = useCallback(async () => {
     let failed: boolean;
     try {
-      await useConfigStore.getState().flushPendingSave();
-      failed = useConfigStore.getState().saveState === "error";
+      failed = !(await useConfigStore.getState().flushPendingSave());
     } catch {
       failed = true;
     }

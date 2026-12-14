@@ -5,13 +5,13 @@ import {
   MAX_BUTTON_NOTE_LEN,
   TARGET_KIND_LABEL,
   type Accent,
-  type MultiItem,
   type ShortcutButton,
   type SingleKind,
   type TargetKind,
 } from "../types/config";
 import { KIND_ICON, IconClose, IconPlay, IconTrash } from "./Icons";
 import { confirmDialog, isConfirmOpen } from "./ConfirmDialog";
+import { isTopEscOwner, pushEscOwner, removeEscOwner } from "../lib/escStack";
 import {
   SINGLE_KINDS,
   SuperItemsEditor,
@@ -80,13 +80,23 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
 
   const dirty = useMemo(() => {
     const base = button ?? emptyButton();
-    // 只比较影响保存结果的字段序列，避免整对象深比较
-    const serialize = (it: MultiItem) => {
-      const d = fromDraft({ ...it, argsText: formatArgs(it.args ?? []) });
-      return [d.kind, d.target, d.args.join("\u0000"), d.workDir ?? ""].join("\u0001");
+    // 只比较影响保存结果的字段序列，避免整对象深比较。
+    // 必须解析 argsText 而非读 it.args：成员行编辑时只有 argsText 会更新，
+    // it.args 仍是打开编辑器时的旧值，用旧值比较会漏掉「仅改启动参数」的改动。
+    const serialize = (kind: SingleKind, target: string, argsText: string, workDir?: string) => {
+      // fromDraft 只取 kind/target/argsText/workDir，args 字段不参与解析
+      const parsed = fromDraft({ kind, target, args: [], argsText, workDir });
+      return [parsed.kind, parsed.target, parsed.args.join("\u0000"), parsed.workDir ?? ""].join(
+        "\u0001",
+      );
     };
-    const baseItems = (base.items ?? []).map(serialize);
-    const curItems = items.map(serialize);
+    const baseItems = (base.items ?? [])
+      .filter((it) => it.target.trim())
+      .map((it) => serialize(it.kind, it.target, formatArgs(it.args ?? []), it.workDir));
+    // 与 buildPatch 保持一致：空目标行不会保存，也不应计入改动比较
+    const curItems = items
+      .filter((it) => it.target.trim())
+      .map((it) => serialize(it.kind, it.target, it.argsText, it.workDir));
     return (
       label !== base.label ||
       kind !== base.kind ||
@@ -134,7 +144,9 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
           target: "",
           args: [],
           workDir: undefined,
-          items: items.map(fromDraft),
+          // 只保留已填写目标的行：空行留在配置里会让悬浮提示的计数
+          // 与编辑器行数对不上，用户会以为成员丢了
+          items: items.filter((it) => it.target.trim()).map(fromDraft),
           accent: "rainbow",
           note: note.trim() || undefined,
         }
@@ -319,16 +331,21 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
   }, [dirty, onClose]);
 
   // Escape 关闭抽屉：必须走 requestClose 保留二次确认。
-  // 确认框自己会处理 Escape，此时不再抢事件，否则会连抽屉一起关掉。
+  // 多个对话框同时存在时用 escStack 仲裁，只有最上层响应 Escape，
+  // 否则会连「关于」对话框一起关掉（stopPropagation 对同 target 无效）。
   useEffect(() => {
+    const owner = pushEscOwner();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (isConfirmOpen()) return;
-      e.stopPropagation();
+      if (!isTopEscOwner(owner)) return;
       void requestClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      removeEscOwner(owner);
+    };
   }, [requestClose]);
 
   return (

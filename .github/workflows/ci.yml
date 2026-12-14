@@ -38,6 +38,11 @@ jobs:
       - name: 单元测试
         run: npm test
 
+      # tsc 不检查 Rollup/esbuild 层面的构建错误（路径解析、动态 import、
+      # define 注入等），必须真正跑一次 vite build 才算「能出包」
+      - name: 构建
+        run: npm run build
+
   backend:
     name: Rust 检查
     runs-on: windows-latest

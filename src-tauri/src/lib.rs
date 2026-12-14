@@ -3,6 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
@@ -270,21 +271,46 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
                 Err(e) => err(format!("打开网页失败：{e}")),
             }
         }
-        TargetKind::Dir => match require_existing(&target) {
-            Ok(path) if path.is_dir() => reveal_dir(&path),
-            Ok(_) => err(format!("不是目录：{target}")),
-            Err(e) => err(e),
-        },
-        TargetKind::File => match require_existing(&target) {
-            Ok(path) if path.is_dir() => reveal_dir(&path), // 目录误标为文件时自动降级
-            Ok(path) => open_file(&app, &path),
-            Err(e) => err(e),
-        },
+        TargetKind::Dir => {
+            // 存在性与目录判断放到阻塞线程池：网络盘/断开的挂载点上
+            // path.exists() 可能阻塞数十秒，会冻结同一个异步 worker
+            let t = target.clone();
+            match tauri::async_runtime::spawn_blocking(move || require_existing(&t)).await {
+                Ok(Ok(path)) => {
+                    if path.is_dir() {
+                        reveal_dir(&path)
+                    } else {
+                        err(format!("不是目录：{target}"))
+                    }
+                }
+                Ok(Err(e)) => err(e),
+                Err(e) => err(format!("检查路径失败：{e}")),
+            }
+        }
+        TargetKind::File => {
+            // 目录误标为文件时自动降级为打开所在目录
+            let t = target.clone();
+            match tauri::async_runtime::spawn_blocking(move || require_existing(&t)).await {
+                Ok(Ok(path)) => {
+                    if path.is_dir() {
+                        reveal_dir(&path)
+                    } else {
+                        open_file(&app, &path)
+                    }
+                }
+                Ok(Err(e)) => err(e),
+                Err(e) => err(format!("检查路径失败：{e}")),
+            }
+        }
         TargetKind::App => {
-            let path = match require_existing(&target) {
-                Ok(p) => p,
-                Err(e) => return err(e),
-            };
+            // 存在性检查同样下沉到阻塞线程池
+            let t = target.clone();
+            let path =
+                match tauri::async_runtime::spawn_blocking(move || require_existing(&t)).await {
+                    Ok(Ok(p)) => p,
+                    Ok(Err(e)) => return err(e),
+                    Err(e) => return err(format!("检查路径失败：{e}")),
+                };
             // 只有可执行文件能直接 spawn；其余交给系统默认关联程序
             if !is_directly_executable(&path) {
                 return open_file(&app, &path);
@@ -403,11 +429,18 @@ async fn load_config<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, St
     .map_err(|e| format!("读取任务异常：{e}"))?
 }
 
-/// 原子写入配置：先写临时文件再替换，避免写到一半损坏。
 /// 原子写入文本文件：先写临时文件并落盘，再 rename 覆盖目标。
 /// 中途失败会删除临时文件，避免留下半成品或损坏原文件。
 fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
-    let tmp = path.with_extension("json.tmp");
+    // 临时文件名带唯一序号：并发写同一目标时若共用固定名，
+    // 后一个 File::create 会截断前者正在写的文件，落盘内容会交错损坏。
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "config.json".to_string());
+    let tmp = path.with_file_name(format!(".{file_name}.{seq}.tmp"));
     let write = (|| -> Result<(), String> {
         let mut f = fs::File::create(&tmp).map_err(|e| format!("创建临时文件失败：{e}"))?;
         f.write_all(content.as_bytes())
@@ -642,7 +675,8 @@ struct Rect {
 }
 
 /// 两个矩形是否有足够大的可见交集。
-/// 只要还有一条边完全露出就认为可见，避免窗口被判定为「已移出屏幕」而丢失位置。
+/// 要求宽、高两个方向都达到最小可见阈值（避免窗口只剩一条细边时
+/// 仍被判定为可见），否则视为已移出屏幕并回退到默认位置。
 fn rects_overlap_enough(win: Rect, screen: Rect) -> bool {
     let overlap_w = (win.x + win.width).min(screen.x + screen.width) - win.x.max(screen.x);
     let overlap_h = (win.y + win.height).min(screen.y + screen.height) - win.y.max(screen.y);
@@ -926,7 +960,15 @@ mod tests {
         // 覆盖写应替换旧内容且不留临时文件
         atomic_write_text(&path, "{\"a\":2}").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\":2}");
-        assert!(!path.with_extension("json.tmp").exists());
+        // 临时文件名为 .{文件名}.{序号}.tmp，需按目录扫描确认无残留，
+        // 不能只检查某个固定名（那样断言恒真，测不出清理逻辑失效）
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "临时文件未清理：{leftovers:?}");
 
         let _ = fs::remove_dir_all(&dir);
     }

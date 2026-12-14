@@ -3,6 +3,7 @@ import { immer } from "zustand/middleware/immer";
 import {
   MAX_DESIGNER_LEN,
   MAX_GROUP_TITLE_LEN,
+  MAX_MULTI_ITEMS,
   createPlaceholder,
   groupCapacity,
   isPlaceholder,
@@ -67,8 +68,8 @@ interface ConfigState {
   /** 移动按钮；目标分组已满时返回 false */
   moveButton: (fromGroupId: string, buttonId: string, toGroupId: string, index: number) => boolean;
   setConfig: (config: AppConfig) => void;
-  /** 立即落盘所有待写入改动（窗口关闭前调用） */
-  flushPendingSave: () => Promise<void>;
+  /** 立即落盘所有待写入改动（窗口关闭前调用）。返回是否保存成功。 */
+  flushPendingSave: () => Promise<boolean>;
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -105,8 +106,10 @@ export const useConfigStore = create<ConfigState>()(
     /**
      * 执行一次磁盘保存。所有写入串在一条 Promise 链上，
      * 避免两次 invoke 并发写同一文件导致互相覆盖。
+     * 返回本次运行后是否仍处于失败状态：调用方（如关闭前 flush）
+     * 需要据此判断落盘结果，不能一概当作成功。
      */
-    const runSave = (): Promise<void> => {
+    const runSave = async (): Promise<boolean> => {
       pendingSave = true;
       if (saveTimer) {
         clearTimeout(saveTimer);
@@ -126,22 +129,23 @@ export const useConfigStore = create<ConfigState>()(
           console.error("保存失败", e);
           setSaveState("error");
         });
-      return saveChain;
+      await saveChain;
+      return get().saveState !== "error";
     };
 
-    /** 立即保存待写入的改动（窗口关闭前调用）。 */
-    const flushPendingSave = async () => {
+    /** 立即保存待写入的改动（窗口关闭前调用）。返回是否保存成功。 */
+    const flushPendingSave = async (): Promise<boolean> => {
       if (saveTimer) {
         clearTimeout(saveTimer);
         saveTimer = null;
       }
       const state = get().saveState;
       if (state === "dirty" || state === "error") {
-        await runSave();
-      } else {
-        // 没有待写改动，也要等正在进行的写入结束，避免关闭时截断
-        await saveChain;
+        return await runSave();
       }
+      // 没有待写改动，也要等正在进行的写入结束，避免关闭时截断
+      await saveChain;
+      return get().saveState !== "error";
     };
 
     return {
@@ -231,7 +235,14 @@ export const useConfigStore = create<ConfigState>()(
           const g = s.config.groups.find((x) => x.id === groupId);
           const b = g?.buttons.find((x) => x.id === buttonId);
           if (b) {
-            Object.assign(b, patch);
+            // 成员数必须在此截断：点击超级按钮会并发打开全部成员，
+            // 若等下次启动由 normalize 收敛，本次会话内就会一次性拉起超量进程。
+            // 其余字段（文本长度、args 上限）由 normalize 兜底，界面上均有 maxLength。
+            const next =
+              patch.items && patch.items.length > MAX_MULTI_ITEMS
+                ? { ...patch, items: patch.items.slice(0, MAX_MULTI_ITEMS) }
+                : patch;
+            Object.assign(b, next);
             updated = true;
           }
         });
@@ -309,6 +320,10 @@ export const useConfigStore = create<ConfigState>()(
           if (!fromG || !toG) return;
           const idx = fromG.buttons.findIndex((b) => b.id === buttonId);
           if (idx < 0) return;
+          // 与 copyButton 保持一致：占位符不是可移动的按钮。
+          // 否则占位会被当作真实按钮搬走，并因落点分支去掉 placeholder 标记，
+          // 变成一个永久占用格子的「空白」按钮。
+          if (isPlaceholder(fromG.buttons[idx]!)) return;
           // 跨分组时先在同一份 draft 上判断目标容量，避免多次调用读到旧快照
           if (fromGroupId !== toGroupId) {
             const hasSlot = toG.buttons.some((b) => isPlaceholder(b));

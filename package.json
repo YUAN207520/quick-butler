@@ -1,10 +1,17 @@
 {
   "name": "quick-butler",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "description": "快捷管家 · 超级快捷键合集 — 一键跳转网页 / 本地路径 / 电脑应用",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YUAN207520/quick-butler.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

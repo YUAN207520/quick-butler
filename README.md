@@ -123,7 +123,7 @@ npm run tauri build
 产物位置：
 
 - 可执行文件：`src-tauri/target/release/quick-butler.exe`
-- NSIS 安装包：`src-tauri/target/release/bundle/nsis/快捷管家_1.0.2_x64-setup.exe`
+- NSIS 安装包：`src-tauri/target/release/bundle/nsis/快捷管家_1.0.3_x64-setup.exe`
 
 > 构建产物输出到 `src-tauri/target/`，该目录已被 `.gitignore` 忽略，不进仓库。
 
@@ -185,8 +185,8 @@ git config http.curloptResolve "github.com:443:<可达IP>"
 根治办法是让 IT 修正内网 DNS 的 `github.com` 记录，或配置公司代理。
 `api.github.com` 与 `uploads.github.com` 不受影响，`gh` 的 API 调用正常。
 
-**附件命名**：GitHub Releases 会截断非 ASCII 文件名（`快捷管家_1.0.2_x64-setup.exe`
-被存成 `_1.0.1_x64-setup.exe`）。上传前先复制为 ASCII 名：
+**附件命名**：GitHub Releases 会截断非 ASCII 文件名（`快捷管家_1.0.3_x64-setup.exe`
+被存成 `_1.0.3_x64-setup.exe`）。上传前先复制为 ASCII 名：
 
 ```bash
 cp "src-tauri/target/release/bundle/nsis/快捷管家_X.Y.Z_x64-setup.exe" \

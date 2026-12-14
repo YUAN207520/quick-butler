@@ -57,6 +57,35 @@ describe("normalizeConfig", () => {
     expect(out.groups[0]!.buttons.every((b) => !isPlaceholder(b))).toBe(true);
   });
 
+  it("超容量截断不打乱保留项的相对顺序", () => {
+    // 交错布局：占位 真实 占位 真实 ...，容量 10 时多出 2 个
+    const items = Array.from({ length: GROUP_ROWS + 2 }, (_, i) =>
+      i % 2 === 0 ? createPlaceholder(`p${i}`) : button(`r${i}`),
+    );
+    const out = normalizeConfig(configOf([group("g1", items, 1)]));
+    const kept = out.groups[0]!.buttons;
+    expect(kept).toHaveLength(GROUP_ROWS);
+    // 保留项必须是原序列的子序列：顺序不变、无重排
+    const original = items.map((b) => b.id);
+    let cursor = 0;
+    for (const b of kept) {
+      const at = original.indexOf(b.id, cursor);
+      expect(at).toBeGreaterThanOrEqual(0);
+      cursor = at + 1;
+    }
+  });
+
+  it("超容量时优先从尾部丢弃占位符，真实按钮位置不变", () => {
+    // 容量 10（1 列）；前 9 个真实按钮，末尾 3 个占位，超 2 个。
+    // 应丢弃末尾 2 个占位，真实按钮与剩下 1 个占位位置完全不变。
+    const reals = Array.from({ length: 9 }, (_, i) => button(`r${i}`));
+    const pads = [createPlaceholder("p0"), createPlaceholder("p1"), createPlaceholder("p2")];
+    const out = normalizeConfig(configOf([group("g1", [...reals, ...pads], 1)]));
+    const kept = out.groups[0]!.buttons;
+    expect(kept).toHaveLength(GROUP_ROWS);
+    expect(kept.map((b) => b.id)).toEqual([...reals.map((b) => b.id), "p0"]);
+  });
+
   it("重复的分组 id 会被重命名", () => {
     const out = normalizeConfig(
       configOf([group("dup", [button("a")]), group("dup", [button("b")])]),

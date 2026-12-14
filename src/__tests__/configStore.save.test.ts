@@ -176,6 +176,19 @@ describe("flushPendingSave", () => {
     expect(state().saveState).toBe("saved");
     expect(invokeMock).toHaveBeenCalledTimes(2);
   });
+
+  it("保存成功时 flush 返回 true", async () => {
+    triggerChange("按钮A");
+    await expect(state().flushPendingSave()).resolves.toBe(true);
+  });
+
+  it("保存失败时 flush 返回 false，供关闭流程提示用户", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("磁盘不可写"));
+    triggerChange("按钮A");
+    const ok = await state().flushPendingSave();
+    expect(ok).toBe(false);
+    expect(state().saveState).toBe("error");
+  });
 });
 
 describe("无变更时不写盘", () => {
