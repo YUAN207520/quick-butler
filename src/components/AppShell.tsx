@@ -47,6 +47,7 @@ export function AppShell({
   const config = useConfigStore((s) => s.config);
   const loaded = useConfigStore((s) => s.loaded);
   const saveState = useConfigStore((s) => s.saveState);
+  const retrySave = useConfigStore((s) => s.retrySave);
 
   const editing = useEditStore((s) => s.editing);
   const toggle = useEditStore((s) => s.toggle);
@@ -152,6 +153,16 @@ export function AppShell({
         <span className={`save-indicator${saveState === "error" ? " error" : ""}`}>
           {saveState === "saved" && <IconCheck size={12} />}
           {saveLabel}
+          {saveState === "error" && (
+            <button
+              className="save-retry"
+              onClick={() => void retrySave()}
+              title="重新尝试保存配置"
+              type="button"
+            >
+              重试
+            </button>
+          )}
         </span>
 
         {editing && (

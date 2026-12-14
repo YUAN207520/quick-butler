@@ -367,35 +367,44 @@ async fn probe_target(req: LaunchRequest) -> LaunchResult {
             }
         }
         TargetKind::Dir | TargetKind::File | TargetKind::App => {
-            // 存在性检查可能命中网络盘，放到阻塞线程池避免拖慢异步执行器
+            // 存在性检查可能命中网络盘或断开的挂载点，阻塞时间不可控。
+            // 整体放到阻塞线程，并用通道 + recv_timeout 实现 5 秒超时，
+            // 避免界面长时间停在「校验中」。超时后后台线程自行结束时即丢弃结果。
             let kind = req.kind;
-            let result = tauri::async_runtime::spawn_blocking(move || match kind {
-                TargetKind::Dir => match require_existing(&target) {
-                    Ok(p) if p.is_dir() => ok("目录存在"),
-                    Ok(_) => err("该路径不是目录"),
-                    Err(e) => err(e),
-                },
-                TargetKind::File => match require_existing(&target) {
-                    Ok(p) if p.is_file() => ok("文件存在"),
-                    // 与 open_target 对齐：目录会被自动降级为「打开目录」，不算错误
-                    Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
-                    Ok(_) => err("该路径既不是文件也不是目录"),
-                    Err(e) => err(e),
-                },
-                TargetKind::App => match require_existing(&target) {
-                    Ok(p) if p.is_file() => ok("程序存在"),
-                    // 与 open_target 对齐：目录会被 open_file 交给资源管理器打开，不算错误
-                    Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
-                    Ok(_) => err("该路径既不是文件也不是目录"),
-                    Err(e) => err(e),
-                },
-                TargetKind::Url => unreachable!(),
-            })
-            .await;
-            match result {
+            const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+            let (tx, rx) = std::sync::mpsc::channel::<LaunchResult>();
+            tauri::async_runtime::spawn_blocking(move || {
+                let res = match kind {
+                    TargetKind::Dir => match require_existing(&target) {
+                        Ok(p) if p.is_dir() => ok("目录存在"),
+                        Ok(_) => err("该路径不是目录"),
+                        Err(e) => err(e),
+                    },
+                    TargetKind::File => match require_existing(&target) {
+                        Ok(p) if p.is_file() => ok("文件存在"),
+                        // 与 open_target 对齐：目录会被自动降级为「打开目录」，不算错误
+                        Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
+                        Ok(_) => err("该路径既不是文件也不是目录"),
+                        Err(e) => err(e),
+                    },
+                    TargetKind::App => match require_existing(&target) {
+                        Ok(p) if p.is_file() => ok("程序存在"),
+                        // 与 open_target 对齐：目录会被 open_file 交给资源管理器打开，不算错误
+                        Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
+                        Ok(_) => err("该路径既不是文件也不是目录"),
+                        Err(e) => err(e),
+                    },
+                    TargetKind::Url => unreachable!(),
+                };
+                let _ = tx.send(res);
+            });
+            // 不用 await 阻塞异步执行器：在阻塞池上等待结果，同样受超时约束
+            tauri::async_runtime::spawn_blocking(move || match rx.recv_timeout(PROBE_TIMEOUT) {
                 Ok(res) => res,
-                Err(e) => err(format!("校验任务异常：{e}")),
-            }
+                Err(_) => err("路径校验超时（可能是网络盘或已断开的驱动器）"),
+            })
+            .await
+            .unwrap_or_else(|e| err(format!("校验任务异常：{e}")))
         }
     }
 }
@@ -469,6 +478,43 @@ async fn save_config<R: Runtime>(app: AppHandle<R>, content: String) -> Result<(
         .map_err(|e| format!("保存任务异常：{e}"))?
 }
 
+/// 任意层级的敏感子路径：命中即拒绝
+const DENIED_SUBPATHS: [&str; 1] = ["\\appdata\\roaming\\microsoft\\windows\\start menu"];
+/// 盘符根级的系统目录：仅当直接挂在盘符下才拦截。
+/// 不能用子串匹配——否则 C:\Users\windows\... 这类合法路径会被误伤。
+const DENIED_AT_DRIVE_ROOT: [&str; 9] = [
+    "\\windows",
+    "\\program files",
+    "\\program files (x86)",
+    "\\programdata",
+    "\\$recycle.bin",
+    "\\system volume information",
+    "\\recovery",
+    "\\boot",
+    "\\perflogs",
+];
+
+/// 是否为禁止写入的系统目录。
+fn is_denied_path(p: &Path) -> bool {
+    // canonicalize 结果可能带 \\?\ 前缀，统一转小写、统一分隔符后匹配。
+    // 去掉 \\?\ 前缀再做盘符根判断，避免前缀导致根级识别失效。
+    let mut lower = p.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+    if let Some(stripped) = lower.strip_prefix("\\\\?\\") {
+        lower = stripped.to_string();
+    }
+    if DENIED_SUBPATHS.iter().any(|d| lower.contains(d)) {
+        return true;
+    }
+    // 盘符根级目录：形如 d:\windows 或 d:\windows\sub，
+    // 要求「盘符 + 冒号 + 斜杠 + 目录名」严格对齐
+    DENIED_AT_DRIVE_ROOT.iter().any(|d| {
+        lower.len() > 2 && lower.as_bytes()[1] == b':' && {
+            let rest = &lower[2..];
+            rest == *d || rest.starts_with(&format!("{d}\\"))
+        }
+    })
+}
+
 /// 校验导入/导出路径：仅允许 JSON 文件，拒绝明显敏感的系统目录。
 /// 这两个命令只服务于配置导入导出，不应成为任意文件读写的通用通道。
 fn validated_config_path(raw: &str) -> Result<PathBuf, String> {
@@ -488,25 +534,14 @@ fn validated_config_path(raw: &str) -> Result<PathBuf, String> {
         return Err("仅允许 JSON 配置文件".to_string());
     }
 
-    const DENIED: [&str; 4] = [
-        "\\windows\\system32",
-        "\\windows\\syswow64",
-        "\\windows\\winsxs",
-        "\\$recycle.bin",
-    ];
-    fn is_denied(p: &Path) -> bool {
-        // canonicalize 结果可能带 \\?\ 前缀，统一转小写后做子串匹配即可
-        let lower = p.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
-        DENIED.iter().any(|d| lower.contains(d))
-    }
     // 先按字面路径拦截一次，省掉明显的非法请求
-    if is_denied(&path) {
+    if is_denied_path(&path) {
         return Err("不允许写入系统目录".to_string());
     }
     // 再解析真实路径：junction / 符号链接 / 8.3 短名（如 SYSTEM~1）
     // 都能被 canonicalize 展开成最终长路径，防止通过别名绕过黑名单。
     if let Ok(real) = fs::canonicalize(&path) {
-        if is_denied(&real) {
+        if is_denied_path(&real) {
             return Err("不允许写入系统目录".to_string());
         }
         return Ok(real);
@@ -518,7 +553,7 @@ fn validated_config_path(raw: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| "路径无效".to_string())?;
     match fs::canonicalize(real_parent) {
         Ok(real_parent) => {
-            if is_denied(&real_parent) {
+            if is_denied_path(&real_parent) {
                 return Err("不允许写入系统目录".to_string());
             }
             let name = path.file_name().ok_or_else(|| "路径无效".to_string())?;
@@ -710,8 +745,22 @@ fn window_state_file(app: &AppHandle<impl Runtime>) -> Option<PathBuf> {
 
 fn load_window_state(app: &AppHandle<impl Runtime>) -> Option<WindowState> {
     let path = window_state_file(app)?;
-    let raw = fs::read_to_string(path).ok()?;
-    serde_json::from_str(&raw).ok()
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        // 文件不存在是新装/首次运行的正常情况，静默回退默认几何
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            eprintln!("窗口状态读取失败，按默认几何启动：{e}");
+            return None;
+        }
+    };
+    match serde_json::from_str(&raw) {
+        Ok(state) => Some(state),
+        Err(e) => {
+            eprintln!("窗口状态内容损坏，按默认几何启动：{e}");
+            None
+        }
+    }
 }
 
 fn persist_window_state(app: &AppHandle<impl Runtime>, state: WindowState) {
@@ -1347,6 +1396,39 @@ mod tests {
     fn validated_path_rejects_missing_parent_dir() {
         // 父目录不存在时直接拒绝，避免靠别名/尾随点绕过黑名单
         assert!(validated_config_path("Z:\\no\\such\\dir\\a.json").is_err());
+    }
+
+    #[test]
+    fn denied_path_blocks_drive_root_system_dirs() {
+        assert!(is_denied_path(Path::new("C:\\Windows\\System32\\x.json")));
+        assert!(is_denied_path(Path::new("d:/windows/x.json")));
+        assert!(is_denied_path(Path::new("C:\\Program Files\\App\\x.json")));
+        assert!(is_denied_path(Path::new("C:\\ProgramData\\x.json")));
+        assert!(is_denied_path(Path::new("C:\\$Recycle.Bin\\x.json")));
+        // canonicalize 常见的 \\?\ 长路径前缀也要能识别
+        assert!(is_denied_path(Path::new("\\\\?\\C:\\Windows\\x.json")));
+    }
+
+    #[test]
+    fn denied_path_allows_user_dirs_with_similar_names() {
+        // 关键回归：C:\Users\windows\... 之类的合法路径不能被根级规则误伤
+        assert!(!is_denied_path(Path::new("C:\\Users\\windows\\a.json")));
+        assert!(!is_denied_path(Path::new(
+            "C:\\Users\\me\\program files\\a.json"
+        )));
+        assert!(!is_denied_path(Path::new(
+            "D:\\projects\\programdata\\backup.json"
+        )));
+        assert!(!is_denied_path(Path::new(
+            "C:\\Users\\me\\Desktop\\快捷管家配置.json"
+        )));
+    }
+
+    #[test]
+    fn denied_path_blocks_start_menu_anywhere() {
+        assert!(is_denied_path(Path::new(
+            "C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\x.json"
+        )));
     }
 
     #[test]

@@ -402,15 +402,23 @@ quick-butler/
 
 ## 更新检查
 
-「关于」对话框打开时会静默调用一次 `api.github.com/repos/<owner>/<repo>/releases/latest`，
-把 `tag_name` 与当前版本做语义化比对（`src/lib/update.ts`）：
+「关于」对话框打开时会静默检查一次更新，也可点「检查更新」手动重试。
+实现分两条路径（`src/lib/update.ts`）：
+
+**首选：应用内自动更新**
+
+- 通过 `tauri-plugin-updater` 读取 `latest.json` 清单，比对当前版本
+- 发现新版本后点「立即更新」即自动下载、校验签名并拉起安装器，
+  安装完成后自动重启进入新版本，全程无需离开应用
+- 更新包用 minisign 签名校验，只接受本项目发布的安装包（密钥说明见上节）
+
+**回退：跳转浏览器手动下载**
+
+updater 插件不可用（开发环境、清单缺失、网络异常）时自动回退为
+查询 GitHub Releases 版本号，显示「前往下载」入口在浏览器中打开发布页。
 
 - 当前版本来自 `package.json`，构建时由 `vite.config.ts` 注入（`__APP_VERSION__`），不手工维护
-- 有新版本时显示版本号与「前往下载」入口，在浏览器中打开 Release 页面
-- 网络异常 / 超时（8 秒）/ 未发布过 Release 时静默失败，不打扰用户；可点「检查更新」手动重试
-- **不做自动下载安装**：`tauri-plugin-updater` 需要签名私钥与 manifest 托管，
-  本项目采用 SignPath 托管私钥的签名方式，不持有自有私钥，
-  因此只提示、由用户手动下载覆盖安装
+- 网络异常 / 超时（8 秒）/ 未发布过 Release 时静默失败，不打扰用户
 
 ---
 
@@ -421,7 +429,7 @@ quick-butler/
 - 仓库：<https://github.com/YUAN207520/quick-butler>
 - 发布页：<https://github.com/YUAN207520/quick-butler/releases>
 
-欢迎提交 Issue 与 Pull Request。仓库当前为 private，对外分发前需改为 public。
+欢迎提交 Issue 与 Pull Request。
 
 ---
 

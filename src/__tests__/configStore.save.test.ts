@@ -182,10 +182,38 @@ describe("flushPendingSave", () => {
     await expect(state().flushPendingSave()).resolves.toBe(true);
   });
 
-  it("保存失败时 flush 返回 false，供关闭流程提示用户", async () => {
+  it("保存失败后 flush 返回 false，供关闭流程提示用户", async () => {
     invokeMock.mockRejectedValueOnce(new Error("磁盘不可写"));
     triggerChange("按钮A");
     const ok = await state().flushPendingSave();
+    expect(ok).toBe(false);
+    expect(state().saveState).toBe("error");
+  });
+});
+
+describe("retrySave（界面「重试」按钮）", () => {
+  it("错误态下重试成功会回到 saved", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("瞬时失败"));
+    triggerChange("按钮A");
+    await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+    expect(state().saveState).toBe("error");
+
+    invokeMock.mockResolvedValueOnce(undefined);
+    const ok = await state().retrySave();
+
+    expect(ok).toBe(true);
+    expect(state().saveState).toBe("saved");
+  });
+
+  it("重试仍失败时保持 error 并返回 false", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("第一次失败"));
+    triggerChange("按钮A");
+    await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+    expect(state().saveState).toBe("error");
+
+    invokeMock.mockRejectedValueOnce(new Error("重试仍失败"));
+    const ok = await state().retrySave();
+
     expect(ok).toBe(false);
     expect(state().saveState).toBe("error");
   });

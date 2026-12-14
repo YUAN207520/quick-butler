@@ -76,6 +76,8 @@ interface ConfigState {
   setConfig: (config: AppConfig) => void;
   /** 立即落盘所有待写入改动（窗口关闭前调用）。返回是否保存成功。 */
   flushPendingSave: () => Promise<boolean>;
+  /** 手动重试保存（界面上「保存失败 · 重试」按钮用） */
+  retrySave: () => Promise<boolean>;
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -381,6 +383,8 @@ export const useConfigStore = create<ConfigState>()(
       },
 
       flushPendingSave,
+      // 重试即重跑一次保存：runSave 会先把错误态重置为 saving
+      retrySave: () => runSave(),
     };
   }),
 );

@@ -414,6 +414,22 @@ textarea {
   color: #c0392b;
 }
 
+/* 保存失败后的手动重试入口：与文字同色、下划线提示可点击 */
+.save-retry {
+  margin-left: 2px;
+  padding: 0 2px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.save-retry:hover {
+  filter: brightness(0.82);
+}
+
 /* ============ 分组面板网格 ============ */
 /* 关键布局：占满剩余高度，按行均分，不出现滚动条 */
 .groups-scroll {

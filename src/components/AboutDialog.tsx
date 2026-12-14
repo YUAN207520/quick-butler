@@ -10,7 +10,7 @@ import {
 } from "../lib/update";
 import { launchTarget } from "../lib/ipc";
 import { isTopEscOwner, pushEscOwner, removeEscOwner } from "../lib/escStack";
-import { isConfirmOpen } from "./ConfirmDialog";
+import { isConfirmOpen, confirmDialog } from "./ConfirmDialog";
 
 /**
  * 关于对话框：版本号、简单介绍、开源说明、更新检查与安装。
@@ -103,9 +103,29 @@ export function AboutDialog({
     }
   }, []);
 
+  /**
+   * 下载中关闭会中断任务，需要用户确认；其余状态直接关闭。
+   * 用 ref 读取最新状态，避免把 state 塞进依赖导致回调频繁重建。
+   */
+  const stateRef = useRef(state);
+  // 在 effect 中同步，避免渲染期间写 ref；
+  // requestClose 只需「最新一次状态」，effect 带来的单帧延迟可接受
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  const requestClose = useCallback(() => {
+    if (stateRef.current.kind === "downloading") {
+      void confirmDialog("更新包正在下载，关闭将中断本次下载，下次需要重新开始。").then((ok) => {
+        if (ok) onClose();
+      });
+      return;
+    }
+    onClose();
+  }, [onClose]);
+
   // 对话框关闭时释放 updater 句柄（含已下载的临时文件）。
-  // 若此时仍在下载，close() 会中断任务；runInstall 的 catch 分支
-  // 因 aliveRef 已为 false 而静默返回，不会对已卸载组件 setState。
+  // 下载中被关闭（用户已确认中断）时 close() 会中断任务；
+  // runInstall 的 catch 分支因 aliveRef 已为 false 而静默返回。
   useEffect(
     () => () => {
       void disposeNativeUpdate();
@@ -144,18 +164,18 @@ export function AboutDialog({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (isConfirmOpen()) return;
-      if (isTopEscOwner(owner)) onClose();
+      if (isTopEscOwner(owner)) requestClose();
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
       removeEscOwner(owner);
     };
-  }, [onClose]);
+  }, [requestClose]);
 
   return (
     <>
-      <div className="confirm-backdrop" onClick={onClose} />
+      <div className="confirm-backdrop" onClick={requestClose} />
       <div
         className="confirm-dialog about-dialog"
         role="dialog"
@@ -166,7 +186,7 @@ export function AboutDialog({
           <span className="confirm-title">
             <IconInfo size={13} /> 关于快捷管家
           </span>
-          <button className="drawer-close" onClick={onClose} title="关闭" type="button">
+          <button className="drawer-close" onClick={requestClose} title="关闭" type="button">
             <IconClose size={13} />
           </button>
         </div>
@@ -255,7 +275,7 @@ export function AboutDialog({
             <IconRefresh size={12} />
             检查更新
           </button>
-          <button className="tool-btn primary" onClick={onClose} type="button">
+          <button className="tool-btn primary" onClick={requestClose} type="button">
             关闭
           </button>
         </div>
