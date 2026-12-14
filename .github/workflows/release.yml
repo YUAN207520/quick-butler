@@ -46,6 +46,28 @@ jobs:
         with:
           ref: ${{ steps.meta.outputs.tag }}
 
+      # tag 与代码里的版本号必须一致：安装包文件名取自 tauri.conf.json，
+      # 不一致时会在「规范产物文件名」步骤才失败，报错信息难以定位根因。
+      - name: 校验版本号一致
+        shell: pwsh
+        env:
+          EXPECTED: ${{ steps.meta.outputs.version }}
+        run: |
+          $pkg = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $conf = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargoLine = Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"(.+)"' |
+                       Select-Object -First 1
+          $cargo = if ($cargoLine) { $cargoLine.Matches[0].Groups[1].Value } else { "" }
+
+          Write-Output "tag=$env:EXPECTED package.json=$pkg tauri.conf.json=$conf Cargo.toml=$cargo"
+          $bad = @()
+          if ($pkg -ne $env:EXPECTED) { $bad += "package.json($pkg)" }
+          if ($conf -ne $env:EXPECTED) { $bad += "tauri.conf.json($conf)" }
+          if ($cargo -ne $env:EXPECTED) { $bad += "Cargo.toml($cargo)" }
+          if ($bad.Count -gt 0) {
+            throw "版本号与 tag v$env:EXPECTED 不一致：$($bad -join ', ')。请先改齐三处版本号再打 tag。"
+          }
+
       - uses: actions/setup-node@v5
         with:
           node-version: "22"

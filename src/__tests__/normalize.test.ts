@@ -9,6 +9,7 @@ import {
   MAX_DESIGNER_LEN,
   MAX_GROUP_TITLE_LEN,
   MAX_MULTI_ITEMS,
+  MAX_TARGET_LEN,
   MAX_WORK_DIR_LEN,
   createPlaceholder,
   groupCapacity,
@@ -166,6 +167,27 @@ describe("normalizeConfig", () => {
     const wd = out.groups[0]!.buttons[0]!.workDir!;
     expect(new TextEncoder().encode(wd).length).toBeLessThanOrEqual(MAX_WORK_DIR_LEN);
     expect(wd).not.toContain("\uFFFD");
+  });
+
+  it("超长目标串被截断到 MAX_TARGET_LEN 字节", () => {
+    // 导入的配置可能绕过界面 maxLength，必须在此收敛，
+    // 否则界面显示正常、点击时后端才报「目标过长」
+    const b: ShortcutButton = { ...button("b1"), target: "x".repeat(MAX_TARGET_LEN + 100) };
+    const out = normalizeConfig(configOf([group("g1", [b], 2)]));
+    const t = out.groups[0]!.buttons[0]!.target;
+    expect(new TextEncoder().encode(t).length).toBeLessThanOrEqual(MAX_TARGET_LEN);
+  });
+
+  it("超级按钮成员的超长目标串也被收敛", () => {
+    const multi: ShortcutButton = {
+      ...button("m1", "超级"),
+      kind: "multi",
+      target: "",
+      items: [{ kind: "app", target: "x".repeat(MAX_TARGET_LEN + 1), args: [] }],
+    };
+    const out = normalizeConfig(configOf([group("g1", [multi], 2)]));
+    const it0 = out.groups[0]!.buttons[0]!.items[0]!;
+    expect(new TextEncoder().encode(it0.target).length).toBeLessThanOrEqual(MAX_TARGET_LEN);
   });
 
   it("超级按钮成员的超长参数也被收敛", () => {

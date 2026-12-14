@@ -1522,6 +1522,12 @@ textarea {
   align-items: center;
 }
 
+/* 下载/安装失败的错误信息可能较长，限制宽度并允许换行，避免撑破底部工具栏 */
+.about-install-failed {
+  max-width: 380px;
+  overflow-wrap: anywhere;
+}
+
 .about-footer .spacer {
   flex: 1;
 }

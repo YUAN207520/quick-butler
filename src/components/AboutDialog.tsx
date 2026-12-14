@@ -28,7 +28,10 @@ type CheckState =
   | { kind: "available"; latest: string; url: string; installable: boolean }
   | { kind: "downloading"; latest: string; percent: number | null }
   | { kind: "installing" }
-  | { kind: "failed" };
+  /** 检查更新失败（网络/清单不可达） */
+  | { kind: "failed" }
+  /** 下载或安装失败：与检查失败分开，否则会误报「请检查网络」 */
+  | { kind: "install-failed"; latest: string; message: string };
 
 function openExternal(
   url: string,
@@ -97,9 +100,12 @@ export function AboutDialog({
       // 若仍能返回（如平台差异），提示用户可以重启进入新版本
       if (!aliveRef.current) return;
       setState({ kind: "installing" });
-    } catch {
+    } catch (e) {
       if (!aliveRef.current) return;
-      setState({ kind: "failed" });
+      // 下载失败需要告诉用户原因（断网 / 磁盘满 / 签名校验不通过），
+      // 不能复用「检查失败，请检查网络」的文案
+      const message = e instanceof Error ? e.message : String(e);
+      setState({ kind: "install-failed", latest, message });
     }
   }, []);
 
@@ -236,6 +242,18 @@ export function AboutDialog({
             {state.kind === "checking" && "正在检查更新…"}
             {state.kind === "latest" && "已是最新版本"}
             {state.kind === "failed" && "检查失败，请检查网络"}
+            {state.kind === "install-failed" && (
+              <>
+                <span className="about-install-failed" title={state.message}>
+                  更新失败：{state.message}
+                </span>
+                {/* 失败后 update 句柄可能已失效，走重新检查拿新句柄再下载，
+                    比直接复用旧句柄重试更可靠 */}
+                <button className="about-link inline" onClick={() => void runCheck()} type="button">
+                  重新检查
+                </button>
+              </>
+            )}
             {state.kind === "downloading" &&
               (state.percent === null
                 ? `正在下载 ${state.latest}…`

@@ -89,6 +89,11 @@ export function clampWorkDir(workDir: string): string {
   return truncateToBytes(workDir, MAX_WORK_DIR_LEN);
 }
 
+/** 目标串长度的合法化；无改动时返回原字符串引用 */
+export function clampTarget(target: string): string {
+  return truncateToBytes(target, MAX_TARGET_LEN);
+}
+
 /**
  * 校验启动参数与工作目录是否在合法范围内。
  * 与 Rust 侧 `validate_launch_args` 保持同一上限，避免「保存成功、运行才报错」。

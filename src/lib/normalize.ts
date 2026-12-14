@@ -12,7 +12,7 @@ import {
   type ShortcutGroup,
 } from "../types/config";
 import { makeId } from "./id";
-import { clampArgsForLaunch, clampWorkDir } from "./args";
+import { clampArgsForLaunch, clampTarget, clampWorkDir } from "./args";
 
 /**
  * 把配置收敛到合法范围：
@@ -97,10 +97,15 @@ export function normalizeConfig(config: AppConfig): AppConfig {
       const args = clampArgsForLaunch(normalized.args);
       const workDir =
         normalized.workDir === undefined ? undefined : clampWorkDir(normalized.workDir);
+      // 目标串同样要收敛：超长目标会让后端在启动时拒绝，
+      // 而界面仍显示正常，用户只能看到「点击后报错」。
+      const target = clampTarget(normalized.target);
       const itemsChanged = normalized.items.some((it) => {
         const itArgs = clampArgsForLaunch(it.args);
         const itWorkDir = it.workDir === undefined ? undefined : clampWorkDir(it.workDir);
-        return itArgs !== it.args || itWorkDir !== it.workDir;
+        return (
+          itArgs !== it.args || itWorkDir !== it.workDir || clampTarget(it.target) !== it.target
+        );
       });
       if (itemsChanged) {
         normalized = {
@@ -108,13 +113,18 @@ export function normalizeConfig(config: AppConfig): AppConfig {
           items: normalized.items.map((it) => {
             const itArgs = clampArgsForLaunch(it.args);
             const itWorkDir = it.workDir === undefined ? undefined : clampWorkDir(it.workDir);
-            if (itArgs === it.args && itWorkDir === it.workDir) return it;
-            return { ...it, args: itArgs, workDir: itWorkDir };
+            const itTarget = clampTarget(it.target);
+            if (itArgs === it.args && itWorkDir === it.workDir && itTarget === it.target) return it;
+            return { ...it, target: itTarget, args: itArgs, workDir: itWorkDir };
           }),
         };
       }
-      if (args !== normalized.args || workDir !== normalized.workDir) {
-        normalized = { ...normalized, args, workDir };
+      if (
+        args !== normalized.args ||
+        workDir !== normalized.workDir ||
+        target !== normalized.target
+      ) {
+        normalized = { ...normalized, target, args, workDir };
       }
       // 文本字段：label 空值回填、超长截断；note 超长截断。
       // schema 只校验类型，长度与空值在此统一兜底，避免个别畸形字段
