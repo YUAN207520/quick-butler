@@ -58,8 +58,10 @@
 
 ### 注意事项
 
-- **SmartScreen 提示**：安装包未做代码签名，首次运行 Windows 可能提示「未知发布者」，
-  点「更多信息 → 仍要运行」即可
+- **SmartScreen 提示**：早期版本安装包未做代码签名，首次运行 Windows 可能提示
+  「未知发布者」，点「更多信息 → 仍要运行」即可。项目已向
+  [SignPath Foundation](https://signpath.org/) 申请开源免费代码签名，
+  通过后新版本将消除该提示
 - **Windows 10**：若系统未安装 WebView2，安装器会自动联网下载微软官方运行时
 - **完全离线环境**：请预先安装
   [WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
@@ -175,7 +177,9 @@ gh run list --workflow=Release --limit 3
 
 ### 代码签名
 
-当前安装包**未做代码签名**，首次运行会出现 SmartScreen「未知发布者」提示。
+当前发布的安装包**尚未签名**，首次运行会出现 SmartScreen「未知发布者」提示。
+项目已向 [SignPath Foundation](https://signpath.org/) 提交开源免费签名申请，
+审核通过后由 CI 自动完成签名，届时该提示将消失。
 消除该提示有两条路：
 
 | 方案 | 效果 | 成本 |
@@ -369,7 +373,8 @@ quick-butler/
 - 有新版本时显示版本号与「前往下载」入口，在浏览器中打开 Release 页面
 - 网络异常 / 超时（8 秒）/ 未发布过 Release 时静默失败，不打扰用户；可点「检查更新」手动重试
 - **不做自动下载安装**：`tauri-plugin-updater` 需要签名私钥与 manifest 托管，
-  本项目安装包未做代码签名，因此只提示、由用户手动下载覆盖安装
+  本项目采用 SignPath 托管私钥的签名方式，不持有自有私钥，
+  因此只提示、由用户手动下载覆盖安装
 
 ---
 
