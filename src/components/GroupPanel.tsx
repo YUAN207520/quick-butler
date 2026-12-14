@@ -286,10 +286,6 @@ export const GroupPanel = memo(function GroupPanel({
         ))}
 
         {visible.length === 0 && isSearching && <div className="empty-hint">没有匹配的按钮</div>}
-
-        {realCount === 0 && !editing && !isSearching && (
-          <div className="empty-hint">这个分组还没有按钮</div>
-        )}
       </div>
     </section>
   );
