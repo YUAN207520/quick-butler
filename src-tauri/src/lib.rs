@@ -82,6 +82,9 @@ const URL_SCHEMES: [&str; 4] = ["http://", "https://", "mailto:", "tel:"];
 const MAX_ARGS: usize = 64;
 const MAX_ARG_LEN: usize = 4096;
 const MAX_WORK_DIR_LEN: usize = 1024;
+/// 与前端 `MAX_TARGET_LEN` 对齐。导入的配置可能绕过界面校验，
+/// 启动入口再挡一次，避免超长串进入 CreateProcess / ShellExecute。
+const MAX_TARGET_LEN: usize = 2048;
 
 /// 配置文件内容上限。正常配置（数十个按钮）远小于此值；
 /// 设上限是为了避免异常或恶意 payload 让阻塞线程池分配超大缓冲区。
@@ -116,6 +119,9 @@ fn read_capped_text(path: &Path) -> Result<String, String> {
 }
 
 fn validate_launch_args(req: &LaunchRequest) -> Option<String> {
+    if req.target.len() > MAX_TARGET_LEN {
+        return Some(format!("目标过长（最多 {MAX_TARGET_LEN} 字节）"));
+    }
     if req.args.len() > MAX_ARGS {
         return Some(format!("启动参数过多（最多 {MAX_ARGS} 个）"));
     }
@@ -368,40 +374,43 @@ async fn probe_target(req: LaunchRequest) -> LaunchResult {
         }
         TargetKind::Dir | TargetKind::File | TargetKind::App => {
             // 存在性检查可能命中网络盘或断开的挂载点，阻塞时间不可控。
-            // 整体放到阻塞线程，并用通道 + recv_timeout 实现 5 秒超时，
-            // 避免界面长时间停在「校验中」。超时后后台线程自行结束时即丢弃结果。
+            // 放进单个阻塞任务，任务内部自己做超时判断：
+            //   · 探测本身跑在独立线程，主流程只等最多 5 秒
+            //   · 超时后探测线程仍在跑（进程内无法强制中断阻塞 IO），
+            //     但它只占 1 个线程，且结束后自行退出，不会污染线程池
             let kind = req.kind;
-            const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-            let (tx, rx) = std::sync::mpsc::channel::<LaunchResult>();
             tauri::async_runtime::spawn_blocking(move || {
-                let res = match kind {
-                    TargetKind::Dir => match require_existing(&target) {
-                        Ok(p) if p.is_dir() => ok("目录存在"),
-                        Ok(_) => err("该路径不是目录"),
-                        Err(e) => err(e),
-                    },
-                    TargetKind::File => match require_existing(&target) {
-                        Ok(p) if p.is_file() => ok("文件存在"),
-                        // 与 open_target 对齐：目录会被自动降级为「打开目录」，不算错误
-                        Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
-                        Ok(_) => err("该路径既不是文件也不是目录"),
-                        Err(e) => err(e),
-                    },
-                    TargetKind::App => match require_existing(&target) {
-                        Ok(p) if p.is_file() => ok("程序存在"),
-                        // 与 open_target 对齐：目录会被 open_file 交给资源管理器打开，不算错误
-                        Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
-                        Ok(_) => err("该路径既不是文件也不是目录"),
-                        Err(e) => err(e),
-                    },
-                    TargetKind::Url => unreachable!(),
-                };
-                let _ = tx.send(res);
-            });
-            // 不用 await 阻塞异步执行器：在阻塞池上等待结果，同样受超时约束
-            tauri::async_runtime::spawn_blocking(move || match rx.recv_timeout(PROBE_TIMEOUT) {
-                Ok(res) => res,
-                Err(_) => err("路径校验超时（可能是网络盘或已断开的驱动器）"),
+                const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+                let (tx, rx) = std::sync::mpsc::channel::<LaunchResult>();
+                std::thread::spawn(move || {
+                    let res = match kind {
+                        TargetKind::Dir => match require_existing(&target) {
+                            Ok(p) if p.is_dir() => ok("目录存在"),
+                            Ok(_) => err("该路径不是目录"),
+                            Err(e) => err(e),
+                        },
+                        TargetKind::File => match require_existing(&target) {
+                            Ok(p) if p.is_file() => ok("文件存在"),
+                            // 与 open_target 对齐：目录会被自动降级为「打开目录」，不算错误
+                            Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
+                            Ok(_) => err("该路径既不是文件也不是目录"),
+                            Err(e) => err(e),
+                        },
+                        TargetKind::App => match require_existing(&target) {
+                            Ok(p) if p.is_file() => ok("程序存在"),
+                            // 与 open_target 对齐：目录会被 open_file 交给资源管理器打开，不算错误
+                            Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
+                            Ok(_) => err("该路径既不是文件也不是目录"),
+                            Err(e) => err(e),
+                        },
+                        TargetKind::Url => unreachable!(),
+                    };
+                    let _ = tx.send(res);
+                });
+                match rx.recv_timeout(PROBE_TIMEOUT) {
+                    Ok(res) => res,
+                    Err(_) => err("路径校验超时（可能是网络盘或已断开的驱动器）"),
+                }
             })
             .await
             .unwrap_or_else(|e| err(format!("校验任务异常：{e}")))
@@ -494,6 +503,15 @@ const DENIED_AT_DRIVE_ROOT: [&str; 9] = [
     "\\perflogs",
 ];
 
+/// 取出 UNC 路径里的共享名（不含服务器名）。
+/// 同时支持 `\\server\share\...` 与去掉 `\\?\` 前缀后的 `unc\server\share\...`。
+fn unc_share(lower: &str) -> Option<&str> {
+    let rest = lower
+        .strip_prefix("\\\\")
+        .or_else(|| lower.strip_prefix("unc\\"))?;
+    rest.split('\\').nth(1)
+}
+
 /// 是否为禁止写入的系统目录。
 fn is_denied_path(p: &Path) -> bool {
     // canonicalize 结果可能带 \\?\ 前缀，统一转小写、统一分隔符后匹配。
@@ -501,6 +519,16 @@ fn is_denied_path(p: &Path) -> bool {
     let mut lower = p.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
     if let Some(stripped) = lower.strip_prefix("\\\\?\\") {
         lower = stripped.to_string();
+    }
+    // UNC 路径（\\server\share\...）：
+    //   · 管理共享（C$ / D$ / IPC$ / ADMIN$）能直达本地系统目录，
+    //     且 canonicalize 不会把它解析成盘符路径，必须单独拦截
+    //   · 普通共享（公司网盘等）是合法的导入导出位置，放行
+    if let Some(share) = unc_share(&lower) {
+        let name = share.to_ascii_lowercase();
+        if name.ends_with('$') || name == "ipc$" || name == "admin$" {
+            return true;
+        }
     }
     if DENIED_SUBPATHS.iter().any(|d| lower.contains(d)) {
         return true;
@@ -1432,6 +1460,41 @@ mod tests {
     }
 
     #[test]
+    fn denied_path_blocks_unc_admin_shares() {
+        // 管理共享直达本地盘根（\\localhost\c$\Windows），canonicalize 不展开，
+        // 必须按共享名单独拦截
+        assert!(is_denied_path(Path::new(
+            "\\\\localhost\\c$\\Windows\\System32\\x.json"
+        )));
+        assert!(is_denied_path(Path::new("\\\\server\\d$\\x.json")));
+        assert!(is_denied_path(Path::new("\\\\server\\IPC$\\x.json")));
+        assert!(is_denied_path(Path::new("\\\\server\\ADMIN$\\x.json")));
+        // 带 \\?\ 前缀的 UNC 规范化形式
+        assert!(is_denied_path(Path::new(
+            "\\\\?\\UNC\\server\\c$\\Windows\\x.json"
+        )));
+    }
+
+    #[test]
+    fn denied_path_allows_normal_unc_shares() {
+        // 公司网盘是合法的导入导出位置，不能一律拒绝
+        assert!(!is_denied_path(Path::new("\\\\server\\share\\backup.json")));
+        assert!(!is_denied_path(Path::new(
+            "\\\\fileserver\\team-share\\config\\x.json"
+        )));
+    }
+
+    #[test]
+    fn denied_path_allows_local_drive_paths() {
+        assert!(!is_denied_path(Path::new(
+            "D:\\Projects\\quick-butler\\cfg.json"
+        )));
+        assert!(!is_denied_path(Path::new(
+            "C:\\Users\\me\\Documents\\x.json"
+        )));
+    }
+
+    #[test]
     fn launch_args_limits_are_enforced() {
         let base = LaunchRequest {
             kind: TargetKind::App,
@@ -1455,8 +1518,15 @@ mod tests {
 
         let work_dir_long = LaunchRequest {
             work_dir: Some("x".repeat(MAX_WORK_DIR_LEN + 1)),
-            ..base
+            ..base.clone()
         };
         assert!(validate_launch_args(&work_dir_long).is_some());
+
+        // 导入的配置可绕过界面校验，启动入口必须再挡一次超长目标
+        let target_long = LaunchRequest {
+            target: "x".repeat(MAX_TARGET_LEN + 1),
+            ..base
+        };
+        assert!(validate_launch_args(&target_long).is_some());
     }
 }

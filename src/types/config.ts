@@ -64,6 +64,9 @@ export const MAX_BUTTON_NOTE_LEN = 200;
 export const MAX_ARGS = 64;
 export const MAX_ARG_LEN = 4096;
 export const MAX_WORK_DIR_LEN = 1024;
+/** 按钮目标串上限：URL 与路径都远短于此。没有上限时超长粘贴会写入配置并
+ *  在启动时被系统拒绝（命令行长度上限），属于「保存成功、点击才报错」。 */
+export const MAX_TARGET_LEN = 2048;
 
 /** 超级按钮的单个成员目标 */
 export const multiItemSchema = z.object({

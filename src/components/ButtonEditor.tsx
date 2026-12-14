@@ -3,6 +3,10 @@ import {
   ACCENT_LABEL,
   MAX_BUTTON_LABEL_LEN,
   MAX_BUTTON_NOTE_LEN,
+  MAX_TARGET_LEN,
+  MAX_ARG_LEN,
+  MAX_ARGS,
+  MAX_WORK_DIR_LEN,
   TARGET_KIND_LABEL,
   type Accent,
   type ShortcutButton,
@@ -20,7 +24,7 @@ import {
   type ItemDraft,
 } from "./SuperItemsEditor";
 import { probeTarget, launchTarget } from "../lib/ipc";
-import { parseArgs, formatArgs, validateLaunchArgs } from "../lib/args";
+import { parseArgs, formatArgs, validateLaunchArgs, validateTarget } from "../lib/args";
 import { useConfigStore } from "../store/configStore";
 
 interface Props {
@@ -166,6 +170,11 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     if (isMultiMode) {
       for (const it of items) {
         const d = fromDraft(it);
+        const lenMsg = validateTarget(d.target);
+        if (lenMsg) {
+          onNotify("error", `目标「${d.target.slice(0, 20)}…」：${lenMsg}`);
+          return false;
+        }
         const msg = validateLaunchArgs(d.args, d.workDir);
         if (msg) {
           onNotify("error", `目标「${d.target || "未填写"}」：${msg}`);
@@ -173,6 +182,12 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
         }
       }
       return true;
+    }
+    // 普通按钮：目标串同样要限长，避免超长粘贴写进配置后在启动时被系统拒绝
+    const targetMsg = validateTarget(buildPatch().target);
+    if (targetMsg) {
+      onNotify("error", targetMsg);
+      return false;
     }
     const msg = validateLaunchArgs(
       kind === "app" ? parseArgs(argsText) : [],
@@ -337,6 +352,8 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     const owner = pushEscOwner();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // 中文输入法组合期间的 Escape 用于取消候选词，不应关闭抽屉
+      if (e.isComposing) return;
       if (isConfirmOpen()) return;
       if (!isTopEscOwner(owner)) return;
       void requestClose();
@@ -415,6 +432,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
                   className="input"
                   value={target}
                   spellCheck={false}
+                  maxLength={MAX_TARGET_LEN * 2}
                   placeholder={
                     kind === "url"
                       ? "https://example.com"
@@ -452,6 +470,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
                   className="input"
                   value={argsText}
                   spellCheck={false}
+                  maxLength={MAX_ARG_LEN * MAX_ARGS}
                   placeholder={'--profile 默认 或用引号包裹空格："C:\\My Docs"'}
                   onChange={(e) => touchArgs(e.target.value)}
                 />
@@ -463,6 +482,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
                   className="input"
                   value={workDir}
                   spellCheck={false}
+                  maxLength={MAX_WORK_DIR_LEN}
                   placeholder="C:\\Projects"
                   onChange={(e) => touchWorkDir(e.target.value)}
                 />

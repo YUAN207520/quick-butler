@@ -1,4 +1,4 @@
-import { MAX_ARGS, MAX_ARG_LEN, MAX_WORK_DIR_LEN } from "../types/config";
+import { MAX_ARGS, MAX_ARG_LEN, MAX_TARGET_LEN, MAX_WORK_DIR_LEN } from "../types/config";
 
 /**
  * 启动参数解析：空格分隔，支持双引号包裹含空格的参数。
@@ -101,6 +101,14 @@ export function validateLaunchArgs(args: string[], workDir?: string): string | n
   }
   if (workDir !== undefined && utf8Len(workDir) > MAX_WORK_DIR_LEN) {
     return `工作目录路径过长（最多 ${MAX_WORK_DIR_LEN} 字节）`;
+  }
+  return null;
+}
+
+/** 目标串长度校验：与 UI 的 maxLength 互补，覆盖粘贴/程序化写入的路径 */
+export function validateTarget(target: string): string | null {
+  if (utf8Len(target) > MAX_TARGET_LEN) {
+    return `目标过长（最多 ${MAX_TARGET_LEN} 字节）`;
   }
   return null;
 }

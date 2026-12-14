@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { clampArgsForLaunch, formatArgs, parseArgs, validateLaunchArgs } from "../lib/args";
-import { MAX_ARGS, MAX_ARG_LEN, MAX_WORK_DIR_LEN } from "../types/config";
+import {
+  clampArgsForLaunch,
+  formatArgs,
+  parseArgs,
+  validateLaunchArgs,
+  validateTarget,
+} from "../lib/args";
+import { MAX_ARGS, MAX_ARG_LEN, MAX_TARGET_LEN, MAX_WORK_DIR_LEN } from "../types/config";
 
 describe("parseArgs", () => {
   it("空字符串解析为空数组", () => {
@@ -99,6 +105,22 @@ describe("validateLaunchArgs", () => {
 
   it("工作目录超限时报错", () => {
     expect(validateLaunchArgs([], "d".repeat(MAX_WORK_DIR_LEN + 1))).toContain("工作目录");
+  });
+});
+
+describe("validateTarget", () => {
+  it("正常路径通过校验", () => {
+    expect(validateTarget("C:\\Program Files\\App\\app.exe")).toBeNull();
+  });
+
+  it("超过字节上限时报错", () => {
+    expect(validateTarget("a".repeat(MAX_TARGET_LEN + 1))).toContain("目标过长");
+  });
+
+  it("按 UTF-8 字节计数，中文按 3 字节", () => {
+    // 683 个汉字 = 2049 字节，超过 2048
+    expect(validateTarget("中".repeat(683))).toContain("目标过长");
+    expect(validateTarget("中".repeat(682))).toBeNull();
   });
 });
 
