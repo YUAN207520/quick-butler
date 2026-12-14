@@ -58,10 +58,9 @@
 
 ### 注意事项
 
-- **SmartScreen 提示**：早期版本安装包未做代码签名，首次运行 Windows 可能提示
-  「未知发布者」，点「更多信息 → 仍要运行」即可。项目已向
-  [SignPath Foundation](https://signpath.org/) 申请开源免费代码签名，
-  通过后新版本将消除该提示
+- **SmartScreen 提示**：安装包未做 Authenticode 代码签名，首次运行 Windows 可能提示
+  「未知发布者」，点「更多信息 → 仍要运行」即可。更新包的完整性由 minisign
+  签名校验，不受影响
 - **Windows 10**：若系统未安装 WebView2，安装器会自动联网下载微软官方运行时
 - **完全离线环境**：请预先安装
   [WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
@@ -163,10 +162,11 @@ git push origin master && git push origin vX.Y.Z
 推送 tag 后 `.github/workflows/release.yml` 自动执行：
 
 1. `windows-latest` 上构建 NSIS 安装包
-2. 重命名为 ASCII 名（GitHub Releases 会截断中文文件名）
-3. 若配置了 SignPath，提交签名并替换为已签产物
-4. 打印产物签名状态
-5. 用 `gh release create` 创建 Release 并上传安装包
+2. 校验 tag 与三处版本号（package.json / tauri.conf.json / Cargo.toml）一致
+3. 重命名为 ASCII 名（GitHub Releases 会截断中文文件名）
+4. 若配置了 SignPath，提交签名并替换为已签产物
+5. 校验签名状态并生成 `latest.json`（minisign 签名）
+6. 用 `gh release create` 创建 Release 并上传安装包与 `latest.json`
 
 可在 Actions 页面查看进度，或本地查询：
 
@@ -178,20 +178,25 @@ gh run list --workflow=Release --limit 3
 
 ### 代码签名
 
-当前发布的安装包**尚未签名**，首次运行会出现 SmartScreen「未知发布者」提示。
-项目已向 [SignPath Foundation](https://signpath.org/) 提交开源免费签名申请，
-审核通过后由 CI 自动完成签名，届时该提示将消失。
-消除该提示有两条路：
+当前发布的安装包**尚未做 Authenticode 签名**，首次运行会出现 SmartScreen
+「未知发布者」提示。这**不影响**应用内自动更新——更新包的完整性由
+minisign 签名校验（见下文「更新签名」），与 Authenticode 是两套独立机制。
+
+消除 SmartScreen 提示的可选方案：
 
 | 方案 | 效果 | 成本 |
 |---|---|---|
-| 开源免费签名（SignPath Foundation） | 公共信任证书，无警告 | 免费，需审核 |
-| 商业代码签名证书 | 同上 | OV 约 ¥1000–3000/年，EV 更高 |
+| 商业代码签名证书 | 公共信任证书，无警告 | OV 约 ¥1000–3000/年，EV 更高 |
+| SignPath Foundation | 同上 | 免费，但要求项目有足够的社区影响力（GitHub star、fork、外部引用等）|
+| 自签名证书 | **不可行**，见下 | — |
 
 **自签名证书不可行**：证书不在用户信任库时验证结果是「不受信任的根证书」，
 与完全不签名无异，还要诱导用户手动信任根证书，风险大于收益。
 
-#### 接入 SignPath
+> 本项目曾向 SignPath Foundation 提交 OSS 申请，因社区影响力指标（star、
+> 外部引用等）尚未达到其门槛而未获批准。项目成长后可重新申请。
+
+#### SignPath 接入流程（获批准后备用）
 
 [SignPath Foundation](https://signpath.org/) 为开源项目免费提供代码签名。
 私钥存放在其 HSM 中，CI 不接触私钥，因此仓库无需保管任何密钥。

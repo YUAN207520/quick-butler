@@ -27,7 +27,7 @@
 > 1.0.4 起支持应用内自动更新：1.0.5 可直接在「关于」里一键升级，
 > 无需手动下载。
 >
-> 早期版本（1.0.3 及之前）的安装包未做代码签名，首次运行可能出现
+> 安装包未做 Authenticode 代码签名，首次运行可能出现
 > 「Windows 已保护你的电脑」提示，点击「更多信息」→「仍要运行」即可。
 
 ## 校验
@@ -37,10 +37,11 @@
 
 ## 代码签名
 
-This project uses the [SignPath Foundation](https://signpath.org/) for free code signing of its releases.
+当前发布的安装包尚未做 Authenticode 代码签名，首次运行时 Windows 可能提示
+「未知发布者」，点击「更多信息」→「仍要运行」即可。
 
-本项目通过 SignPath Foundation 获得免费的代码签名服务。签名由 SignPath 在
-其 HSM 中完成，仓库与构建流程均不接触私钥。
+更新包的完整性由 tauri-plugin-updater 的 minisign 签名保证：应用只接受
+用本项目密钥签名的更新，签名不匹配会拒绝安装。
 
 ---
 
