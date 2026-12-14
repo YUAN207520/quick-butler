@@ -857,31 +857,14 @@ textarea {
   opacity: 0.35;
 }
 
-/* ============ 拖拽插入指示 ============ */
-/* 拖拽落点指示线：用伪元素画在格子边缘，不插入 DOM，避免拖拽过程布局抖动 */
-.shortcut.drop-before::after,
-.shortcut.drop-after::after,
-.shortcut-blank.drop-before::after,
-.shortcut-blank.drop-after::after {
-  content: "";
-  position: absolute;
-  left: -3px;
-  right: -3px;
-  height: 2px;
-  border-radius: 2px;
-  background: #4a90d9;
-  z-index: 3;
-  pointer-events: none;
-}
-
-.shortcut.drop-before::after,
-.shortcut-blank.drop-before::after {
-  top: -3px;
-}
-
-.shortcut.drop-after::after,
-.shortcut-blank.drop-after::after {
-  bottom: -3px;
+/* ============ 拖拽落点指示 ============ */
+/* 整格高亮：移动语义是「占据空位 / 与已有按钮互换」，
+   因此提示应覆盖目标格子整体，而不是画在格子边缘的插入线 */
+.shortcut.drop-target,
+.shortcut-blank.drop-target {
+  outline: 2px solid #4a90d9;
+  outline-offset: -2px;
+  box-shadow: 0 0 0 3px rgba(74, 144, 217, 0.25);
 }
 
 /* ============ 空状态 ============ */

@@ -7,7 +7,6 @@ type Props = {
   button: ShortcutButton;
   groupId: string;
   index: number;
-  count: number;
   editing: boolean;
   /** 搜索过滤时空格与原始索引不再对应，禁用拖拽避免落点错位 */
   sortable: boolean;
@@ -31,7 +30,6 @@ export const ShortcutTile = memo(function ShortcutTile({
   button,
   groupId,
   index,
-  count,
   editing,
   sortable,
   dragging,
@@ -57,15 +55,8 @@ export const ShortcutTile = memo(function ShortcutTile({
           : "";
   const accentClass = accent ? ` accent-${accent}` : "";
 
-  // 拖拽落点指示：在目标格子顶部/末尾画线，纯 CSS 伪元素实现，不插入 DOM 避免布局抖动
-  const dropClass =
-    dropTargetIndex === null
-      ? ""
-      : dropTargetIndex === index
-        ? " drop-before"
-        : dropTargetIndex === count && index === count - 1
-          ? " drop-after"
-          : "";
+  // 拖拽落点指示：高亮整个目标格子（占据 / 互换都是整格语义，不再区分插入线）
+  const dropClass = dropTargetIndex === index ? " drop-target" : "";
 
   const menuItems = useMemo(
     () => [
@@ -149,15 +140,15 @@ export const ShortcutTile = memo(function ShortcutTile({
  */
 export function BlankTile({
   fillable = false,
-  dropEdge,
+  highlighted = false,
   onClick,
   onDragOver,
   onDrop,
   onContextMenu,
 }: {
   fillable?: boolean;
-  /** 拖拽落点指示：before 顶部 / after 底部 */
-  dropEdge?: "before" | "after" | null;
+  /** 是否为当前拖拽落点（整格高亮） */
+  highlighted?: boolean;
   onClick?: () => void;
   onDragOver?: (e: React.DragEvent) => void;
   onDrop?: (e: React.DragEvent) => void;
@@ -168,15 +159,17 @@ export function BlankTile({
     // 绑定了右键菜单时不能标记 aria-hidden，否则可交互元素对读屏不可见
     return (
       <div
-        className={`shortcut-blank${onContextMenu ? " contextable" : ""}`}
+        className={`shortcut-blank${highlighted ? " drop-target" : ""}${onContextMenu ? " contextable" : ""}`}
         aria-hidden={onContextMenu ? undefined : true}
         onContextMenu={onContextMenu}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
       />
     );
   }
   return (
     <button
-      className={`shortcut-blank fillable${dropEdge ? ` drop-${dropEdge}` : ""}`}
+      className={`shortcut-blank fillable${highlighted ? " drop-target" : ""}`}
       title="点击新增按钮 / 右键更多操作"
       onClick={onClick}
       onDragOver={onDragOver}

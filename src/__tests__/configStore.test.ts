@@ -227,47 +227,80 @@ describe("copyButton / pasteButton", () => {
 });
 
 describe("moveButton", () => {
-  it("跨分组移动：源位置留占位，目标按索引插入", () => {
-    reset(configOf([group("g1", [button("a"), button("b")]), group("g2", [])]));
+  it("跨分组拖到空位：占据该格，源位置留占位，其余按钮不动", () => {
+    reset(
+      configOf([
+        group("g1", [button("a"), button("b")]),
+        group("g2", [createPlaceholder("ph1"), button("x")]),
+      ]),
+    );
     const ok = state().moveButton("g1", "a", "g2", 0);
     expect(ok).toBe(true);
-    expect(isPlaceholder(groupById("g1").buttons[0]!)).toBe(true);
-    expect(groupById("g1").buttons).toHaveLength(2);
-    expect(groupById("g2").buttons[0]!.id).toBe("a");
+    // 源分组：原位置变成占位，长度与其他按钮位置不变
+    const src = groupById("g1").buttons;
+    expect(isPlaceholder(src[0]!)).toBe(true);
+    expect(src[1]!.id).toBe("b");
+    expect(src).toHaveLength(2);
+    // 目标分组：占据原占位格，x 位置不变
+    const dst = groupById("g2").buttons;
+    expect(dst[0]!.id).toBe("a");
+    expect(dst[1]!.id).toBe("x");
+    expect(dst).toHaveLength(2);
   });
 
-  it("跨分组拖到已有占位的位置时替换占位而不是插入", () => {
+  it("落点已有按钮时两者互换，其他按钮位置一概不变", () => {
+    reset(configOf([group("g1", [button("a"), button("b"), button("c"), button("d")])]));
+    state().moveButton("g1", "a", "g1", 2);
+    expect(groupById("g1").buttons.map((b) => b.id)).toEqual(["c", "b", "a", "d"]);
+  });
+
+  it("跨分组落点有按钮时两者互换，互不相关的按钮不受影响", () => {
     reset(
-      configOf([group("g1", [button("a")]), group("g2", [createPlaceholder("ph1"), button("x")])]),
+      configOf([
+        group("g1", [button("a"), button("b")]),
+        group("g2", [button("x"), button("y"), button("z")]),
+      ]),
     );
-    state().moveButton("g1", "a", "g2", 0);
-    const target = groupById("g2").buttons;
-    expect(target).toHaveLength(2);
-    expect(target[0]!.id).toBe("a");
-    expect(target[1]!.id).toBe("x");
+    state().moveButton("g1", "a", "g2", 1);
+    expect(groupById("g1").buttons.map((b) => b.id)).toEqual(["y", "b"]);
+    expect(groupById("g2").buttons.map((b) => b.id)).toEqual(["x", "a", "z"]);
   });
 
-  it("同组内向后移动时索引自动前移一位", () => {
-    reset(configOf([group("g1", [button("a"), button("b"), button("c")])]));
-    // 把 a 拖到 c 之后（用户视角的落点是 index 3）
-    state().moveButton("g1", "a", "g1", 3);
+  it("拖到尾部空白格时落在指定索引，不会补到第一个空位", () => {
+    reset(configOf([group("g1", [button("a"), button("b")])]));
+    // 分组容量 10，索引 5 是尾部空白格
+    state().moveButton("g1", "a", "g1", 5);
     const ids = groupById("g1").buttons.map((b) => b.id);
-    expect(ids).toEqual(["b", "c", "a"]);
+    // 源格 0 留空，b 位置不变，中间空格补占位，a 落在第 5 格
+    expect(isPlaceholder(groupById("g1").buttons[0]!)).toBe(true);
+    expect(ids[1]).toBe("b");
+    expect(ids[5]).toBe("a");
+    expect(groupById("g1").buttons).toHaveLength(6);
   });
 
-  it("同组内向前移动保持目标索引", () => {
-    reset(configOf([group("g1", [button("a"), button("b"), button("c")])]));
-    state().moveButton("g1", "c", "g1", 0);
-    const ids = groupById("g1").buttons.map((b) => b.id);
-    expect(ids).toEqual(["c", "a", "b"]);
+  it("拖到自己身上不产生变更但返回 true", () => {
+    reset(configOf([group("g1", [button("a"), button("b")])]));
+    expect(state().moveButton("g1", "a", "g1", 0)).toBe(true);
+    expect(groupById("g1").buttons.map((b) => b.id)).toEqual(["a", "b"]);
   });
 
-  it("目标分组已满且无占位时拒绝移动", () => {
+  it("目标索引超出容量时钳制到最后一格", () => {
+    reset(configOf([group("g1", [button("a"), button("b")]), group("g2", [], 1)]));
+    // g2 容量 = 1 列 × GROUP_ROWS
+    state().moveButton("g1", "a", "g2", 999);
+    const dst = groupById("g2").buttons;
+    expect(dst[dst.length - 1]!.id).toBe("a");
+    expect(dst).toHaveLength(groupCapacity(groupById("g2")));
+  });
+
+  it("目标分组已满且落点为按钮时仍可互换", () => {
     const full = Array.from({ length: GROUP_ROWS }, (_, i) => button(`f${i}`));
     reset(configOf([group("g1", [button("a")]), group("g2", full, 1)]));
-    expect(state().moveButton("g1", "a", "g2", 0)).toBe(false);
-    // 源按钮应保持原样，没有被摘走
-    expect(groupById("g1").buttons[0]!.id).toBe("a");
+    const ok = state().moveButton("g1", "a", "g2", 0);
+    expect(ok).toBe(true);
+    // 互换：g1 的源格子被 g2 的 f0 占据，g2 的第一格变成 a
+    expect(groupById("g2").buttons[0]!.id).toBe("a");
+    expect(groupById("g1").buttons[0]!.id).toBe("f0");
   });
 
   it("按钮不存在时返回 false 且不改动任何分组", () => {

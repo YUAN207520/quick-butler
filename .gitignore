@@ -19,3 +19,7 @@ Thumbs.db
 
 # 临时文件
 *.tmp
+
+# 更新签名私钥（只存 GitHub Secrets，绝不入库）
+updater.key
+updater.key.pub

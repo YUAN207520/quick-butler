@@ -138,6 +138,48 @@ jobs:
             Write-Output "未签名（SignPath 未接入），继续发布"
           }
 
+      # 生成 updater 清单：latest.json 里含安装包 URL 与 minisign 签名。
+      # 必须在所有会改写安装包字节的步骤（如 SignPath 重新签名）之后执行，
+      # 否则签名与文件内容不匹配，应用端校验会拒绝安装。
+      - name: 生成更新清单 latest.json
+        id: manifest
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $key = $env:TAURI_SIGNING_PRIVATE_KEY
+          if (-not $key) { throw "缺少 TAURI_SIGNING_PRIVATE_KEY，无法为更新包签名" }
+          $asset = "${{ steps.asset.outputs.path }}"
+          $ver = "${{ steps.meta.outputs.version }}"
+
+          # signer sign 只接受「密钥文件路径」或「密钥字符串」，统一落成临时文件最稳
+          $keyFile = Join-Path $PWD "signing.key"
+          [IO.File]::WriteAllText($keyFile, $key)
+          npx tauri signer sign -f $keyFile -p "$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD" --app-version $ver $asset
+          $signExit = $LASTEXITCODE
+          Remove-Item $keyFile -Force
+          if ($signExit -ne 0) { throw "安装包签名失败（退出码 $signExit）" }
+          $sigFile = "$asset.sig"
+          if (-not (Test-Path $sigFile)) { throw "签名文件未生成" }
+          $signature = (Get-Content $sigFile -Raw).Trim()
+
+          $repo = "${{ github.repository }}"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $url = "https://github.com/$repo/releases/download/$tag/$asset"
+          $manifestJson = @{
+            version = $ver
+            notes = "见 https://github.com/$repo/releases/tag/$tag"
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{
+              "windows-x86_64" = @{ signature = $signature; url = $url }
+            }
+          } | ConvertTo-Json -Depth 5
+          [IO.File]::WriteAllText("latest.json", $manifestJson, [Text.UTF8Encoding]::new($false))
+          Write-Output "已生成 latest.json（签名为 $($signature.Length) 字符）"
+          "manifest=latest.json" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sigfile=$sigFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: 创建或更新 Release
         shell: pwsh
         env:
@@ -145,12 +187,14 @@ jobs:
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
           $asset = "${{ steps.asset.outputs.path }}"
+          # latest.json 是应用内更新的发现入口，必须与同版本安装包一同发布
+          $files = @($asset, "${{ steps.manifest.outputs.manifest }}")
 
           # 手动重跑同一 tag 时 Release 可能已存在，此时只替换附件
           $view = gh release view $tag --json tagName 2>$null
           if ($LASTEXITCODE -eq 0 -and $view) {
             Write-Output "Release $tag 已存在，替换附件"
-            gh release upload $tag $asset --clobber
+            gh release upload $tag @files --clobber
             exit 0
           }
 
@@ -170,4 +214,4 @@ jobs:
             $notesFile = "RELEASE_NOTES.md"
           }
 
-          gh release create $tag $asset --title "快捷管家 $tag" --notes-file $notesFile
+          gh release create $tag @files --title "快捷管家 $tag" --notes-file $notesFile

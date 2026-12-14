@@ -1,7 +1,7 @@
 {
   "name": "quick-butler",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "type": "module",
   "description": "快捷管家 · 超级快捷键合集 — 一键跳转网页 / 本地路径 / 电脑应用",
   "license": "MIT",
@@ -30,6 +30,7 @@
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
     "@tauri-apps/plugin-dialog": "^2.0.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "immer": "^10.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

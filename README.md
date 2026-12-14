@@ -225,6 +225,42 @@ gh run list --workflow=Release --limit 3
 若要连内层 exe 一起签，需在 SignPath 配置嵌套 artifact configuration
 并自定义 NSIS 脚本，复杂度显著上升。
 
+### 应用内自动更新
+
+「关于」对话框检测到新版本后可点「立即更新」直接下载安装，无需跳转浏览器。
+这条链路依赖 tauri-plugin-updater 的**更新签名**（minisign），与上面的
+Authenticode 代码签名是两套独立机制：前者用于校验「更新包确实来自本项目」，
+后者用于向 Windows 证明发布者身份。
+
+首次启用前需完成两步配置：
+
+1. 生成密钥对（私钥不入库，公钥写入 `src-tauri/tauri.conf.json` 的
+   `plugins.updater.pubkey`）：
+
+   ```pwsh
+   npx tauri signer generate -w ./updater.key --ci -p ""
+   ```
+
+   `.gitignore` 已排除 `updater.key` 与 `updater.key.pub`。
+
+2. 在仓库 Settings → Secrets and variables → Actions 添加：
+
+   | 名称 | 内容 |
+   |---|---|
+   | `TAURI_SIGNING_PRIVATE_KEY` | `updater.key` 文件的完整内容 |
+   | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 生成密钥时设置的密码；无密码可留空 |
+
+**务必离线备份私钥**：丢失后无法再为已发布的旧版本推送更新
+（旧版本内置的是旧公钥，只能重新发布一个换过公钥的新版本，再由用户手动安装）。
+
+发布流程中，`release.yml` 会在**所有改写安装包的步骤之后**统一签名并生成
+`latest.json`（含安装包 URL 与 minisign 签名），与安装包一同上传到 Release。
+应用端通过固定地址发现更新：
+
+```
+https://github.com/YUAN207520/quick-butler/releases/latest/download/latest.json
+```
+
 #### 本机环境要点
 
 **gh CLI**：官方免安装 zip，位于 `D:\Tools\gh\bin\gh.exe`，`PATH` 已配置。

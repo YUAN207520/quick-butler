@@ -206,15 +206,7 @@ export const GroupPanel = memo(function GroupPanel({
               <BlankTile
                 key={button.id}
                 fillable={editing}
-                dropEdge={
-                  dropTarget && dropTarget.groupId === group.id
-                    ? dropTarget.index === originalIndex
-                      ? "before"
-                      : dropTarget.index === originalIndex + 1
-                        ? "after"
-                        : null
-                    : null
-                }
+                highlighted={dropTarget?.groupId === group.id && dropTarget.index === originalIndex}
                 onClick={() => handleAdd(button.id)}
                 onDragOver={(e) => {
                   if (!editing) return;
@@ -258,7 +250,6 @@ export const GroupPanel = memo(function GroupPanel({
               button={button}
               groupId={group.id}
               index={originalIndex}
-              count={group.buttons.length}
               editing={editing}
               sortable={!isSearching}
               dragging={draggingId === button.id}
@@ -281,9 +272,28 @@ export const GroupPanel = memo(function GroupPanel({
           );
         })}
 
-        {Array.from({ length: blanks }).map((_, i) => (
-          <BlankTile key={`blank-${i}`} fillable={editing} onClick={() => handleAdd()} />
-        ))}
+        {/* 尾部补齐的空白格：同样作为拖拽落点，索引接在已有按钮之后 */}
+        {Array.from({ length: blanks }).map((_, i) => {
+          const slotIndex = group.buttons.length + i;
+          return (
+            <BlankTile
+              key={`blank-${slotIndex}`}
+              fillable={editing}
+              highlighted={dropTarget?.groupId === group.id && dropTarget.index === slotIndex}
+              onClick={() => handleAdd()}
+              onDragOver={(e) => {
+                if (!editing) return;
+                dragOverButton(e, group.id, slotIndex);
+              }}
+              onDrop={(e) => {
+                if (!editing) return;
+                e.preventDefault();
+                e.stopPropagation();
+                dropOnPanel(e, group.id, slotIndex);
+              }}
+            />
+          );
+        })}
 
         {visible.length === 0 && isSearching && <div className="empty-hint">没有匹配的按钮</div>}
       </div>

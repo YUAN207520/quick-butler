@@ -761,6 +761,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        // 应用内下载安装更新：updater 负责下载、签名校验与拉起安装器
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // 兜底：窗口配置为 visible:false，正常流程由前端首帧后调用
             // show_main_window 显示。若前端加载失败（资源损坏、JS 崩溃、

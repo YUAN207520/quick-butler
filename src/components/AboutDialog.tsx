@@ -1,23 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconClose, IconExternal, IconInfo, IconRefresh } from "./Icons";
-import { CURRENT_VERSION, checkForUpdate, releasesPageUrl, repoUrl } from "../lib/update";
+import {
+  CURRENT_VERSION,
+  checkForUpdate,
+  disposeNativeUpdate,
+  downloadAndInstall,
+  releasesPageUrl,
+  repoUrl,
+} from "../lib/update";
 import { launchTarget } from "../lib/ipc";
 import { isTopEscOwner, pushEscOwner, removeEscOwner } from "../lib/escStack";
 import { isConfirmOpen } from "./ConfirmDialog";
 
 /**
- * 关于对话框：版本号、简单介绍、开源说明、更新检查。
+ * 关于对话框：版本号、简单介绍、开源说明、更新检查与安装。
  *
  * 打开时自动静默检查一次更新（失败不提示），也可点「检查更新」手动重试。
- * 外部链接统一走 open_target 命令，与按钮点击同一套 URL 白名单，
- * 不在前端直接 window.open，避免绕过 scheme 校验。
+ * 原生 updater 可用时支持应用内下载安装（自动重启）；否则回退为
+ * 打开浏览器手动下载。外部链接统一走 open_target 命令，与按钮点击
+ * 同一套 URL 白名单，不在前端直接 window.open，避免绕过 scheme 校验。
  */
 
 type CheckState =
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "latest"; latest: string }
-  | { kind: "available"; latest: string; url: string }
+  | { kind: "available"; latest: string; url: string; installable: boolean }
+  | { kind: "downloading"; latest: string; percent: number | null }
+  | { kind: "installing" }
   | { kind: "failed" };
 
 function openExternal(
@@ -39,6 +49,15 @@ export function AboutDialog({
   const [state, setState] = useState<CheckState>({ kind: "idle" });
   // 手动检查可能被连点，自动检查也可能尚未返回；只采纳最新一次请求的结果
   const checkSeqRef = useRef(0);
+  // 下载/安装过程中关闭对话框：卸载后不再 setState，也不再重启应用
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const runCheck = useCallback(async () => {
     const seq = ++checkSeqRef.current;
@@ -51,10 +70,48 @@ export function AboutDialog({
     }
     setState(
       info.available
-        ? { kind: "available", latest: info.latest, url: info.url }
+        ? {
+            kind: "available",
+            latest: info.latest,
+            url: info.url,
+            installable: info.installable,
+          }
         : { kind: "latest", latest: info.latest },
     );
   }, []);
+
+  /** 应用内下载安装：Windows 上安装器启动后应用会自动退出并重启 */
+  const runInstall = useCallback(async (latest: string) => {
+    const seq = checkSeqRef.current;
+    setState({ kind: "downloading", latest, percent: null });
+    try {
+      await downloadAndInstall((received, total) => {
+        if (!aliveRef.current || seq !== checkSeqRef.current) return;
+        setState({
+          kind: "downloading",
+          latest,
+          percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : null,
+        });
+      });
+      // 正常路径下应用已随安装器退出，走不到这里；
+      // 若仍能返回（如平台差异），提示用户可以重启进入新版本
+      if (!aliveRef.current) return;
+      setState({ kind: "installing" });
+    } catch {
+      if (!aliveRef.current) return;
+      setState({ kind: "failed" });
+    }
+  }, []);
+
+  // 对话框关闭时释放 updater 句柄（含已下载的临时文件）。
+  // 若此时仍在下载，close() 会中断任务；runInstall 的 catch 分支
+  // 因 aliveRef 已为 false 而静默返回，不会对已卸载组件 setState。
+  useEffect(
+    () => () => {
+      void disposeNativeUpdate();
+    },
+    [],
+  );
 
   // 打开即静默检查一次；卸载后不再 setState
   useEffect(() => {
@@ -66,7 +123,12 @@ export function AboutDialog({
       if (!alive || !info || seq !== checkSeqRef.current) return; // 自动检查失败保持 idle，不与手动检查的失败态混淆
       setState(
         info.available
-          ? { kind: "available", latest: info.latest, url: info.url }
+          ? {
+              kind: "available",
+              latest: info.latest,
+              url: info.url,
+              installable: info.installable,
+            }
           : { kind: "latest", latest: info.latest },
       );
     })();
@@ -154,16 +216,31 @@ export function AboutDialog({
             {state.kind === "checking" && "正在检查更新…"}
             {state.kind === "latest" && "已是最新版本"}
             {state.kind === "failed" && "检查失败，请检查网络"}
+            {state.kind === "downloading" &&
+              (state.percent === null
+                ? `正在下载 ${state.latest}…`
+                : `正在下载 ${state.latest}… ${state.percent}%`)}
+            {state.kind === "installing" && "安装完成，正在重启…"}
             {state.kind === "available" && (
               <>
                 发现新版本 {state.latest}
-                <button
-                  className="about-link inline"
-                  onClick={() => openExternal(state.url, onNotify)}
-                  type="button"
-                >
-                  前往下载 <IconExternal size={11} />
-                </button>
+                {state.installable ? (
+                  <button
+                    className="about-link inline"
+                    onClick={() => void runInstall(state.latest)}
+                    type="button"
+                  >
+                    立即更新
+                  </button>
+                ) : (
+                  <button
+                    className="about-link inline"
+                    onClick={() => openExternal(state.url, onNotify)}
+                    type="button"
+                  >
+                    前往下载 <IconExternal size={11} />
+                  </button>
+                )}
               </>
             )}
           </span>
@@ -171,7 +248,7 @@ export function AboutDialog({
           <button
             className="tool-btn"
             onClick={() => void runCheck()}
-            disabled={state.kind === "checking"}
+            disabled={state.kind === "checking" || state.kind === "downloading"}
             title="检查是否有新版本"
             type="button"
           >

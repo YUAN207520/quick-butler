@@ -8,7 +8,7 @@ export interface DragPayload {
 
 export interface DropTarget {
   groupId: string;
-  /** 插入位置索引；等于该分组按钮数量时表示追加到末尾 */
+  /** 目标格子索引；移动语义是「占据空位 / 与已有按钮互换」 */
   index: number;
 }
 
@@ -25,15 +25,6 @@ interface DragSnapshot {
  */
 let snapshot: DragSnapshot = { payload: null, draggingId: null, dropTarget: null };
 const listeners = new Set<() => void>();
-/** 缓存每个按钮的中心点，避免 dragover 每帧触发同步布局 */
-const rectCache = new Map<string, number>();
-
-// 窗口尺寸变化后所有缓存的中心点失效，清空让下次 dragover 重新测量
-if (typeof window !== "undefined") {
-  window.addEventListener("resize", () => rectCache.clear());
-  // 滚动同样会让缓存的中心点整体偏移；scroll 不冒泡，用捕获阶段监听所有滚动容器
-  window.addEventListener("scroll", () => rectCache.clear(), true);
-}
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -79,7 +70,6 @@ export function useButtonDrag(
   const dropTarget = useSyncExternalStore(subscribe, readDropTarget);
 
   const startDrag = useCallback((e: React.DragEvent, payload: DragPayload) => {
-    rectCache.clear();
     commit({ payload, draggingId: payload.buttonId, dropTarget: null });
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", payload.buttonId);
@@ -89,15 +79,11 @@ export function useButtonDrag(
     if (!snapshot.payload) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
-    const el = e.currentTarget as HTMLElement;
-    const key = `${groupId}:${index}`;
-    let mid = rectCache.get(key);
-    if (mid === undefined) {
-      const rect = el.getBoundingClientRect();
-      mid = rect.top + rect.height / 2;
-      rectCache.set(key, mid);
-    }
-    commit({ dropTarget: { groupId, index: e.clientY > mid ? index + 1 : index } });
+    // 落点直接取格子索引：移动语义是「占据空位 / 与已有按钮互换」，
+    // 不存在「插到某格之前还是之后」的二义性，无需按鼠标位置细分上下半区。
+    const cur = snapshot.dropTarget;
+    if (cur && cur.groupId === groupId && cur.index === index) return;
+    commit({ dropTarget: { groupId, index } });
   }, []);
 
   const dropOnPanel = useCallback(
@@ -109,13 +95,10 @@ export function useButtonDrag(
       // 此时应按当前面板的末尾追加处理，而不是套用别处的索引
       const cached = snapshot.dropTarget;
       const target = cached && cached.groupId === groupId ? cached : { groupId, index: count };
-      // 同组内向后移动时，移除元素会让目标索引前移一位
-      const adjusted =
-        from.groupId === target.groupId && from.index < target.index
-          ? { ...target, index: target.index - 1 }
-          : target;
+      // 新语义按格子定位（占据 / 互换），移除元素不会引起后续格子前移，
+      // 因此不需要再对同组向后移动做索引 -1 的补偿
       commit({ payload: null, draggingId: null, dropTarget: null });
-      onMove(from, adjusted);
+      onMove(from, target);
     },
     [onMove],
   );

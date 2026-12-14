@@ -65,7 +65,13 @@ interface ConfigState {
   copyButton: (groupId: string, buttonId: string) => boolean;
   /** 把内部剪贴板内容粘贴成新按钮 */
   pasteButton: (groupId: string, slotId?: string) => boolean;
-  /** 移动按钮；目标分组已满时返回 false */
+  /**
+   * 把按钮移动到目标格（按格子索引，而非插入位置）：
+   * - 目标格为空位 → 按钮占据该格，源位置留空
+   * - 目标格已有按钮 → 两者互换
+   * - 其余按钮的位置一概不变
+   * 目标分组无对应格子且已满时返回 false。
+   */
   moveButton: (fromGroupId: string, buttonId: string, toGroupId: string, index: number) => boolean;
   setConfig: (config: AppConfig) => void;
   /** 立即落盘所有待写入改动（窗口关闭前调用）。返回是否保存成功。 */
@@ -313,6 +319,9 @@ export const useConfigStore = create<ConfigState>()(
       },
 
       moveButton: (fromGroupId, buttonId, toGroupId, index) => {
+        /** 是否为合法操作（落在自身也算合法，只是不产生变更） */
+        let valid = false;
+        /** 是否真的改动了配置，决定是否需要落盘 */
         let moved = false;
         set((s) => {
           const fromG = s.config.groups.find((g) => g.id === fromGroupId);
@@ -320,48 +329,48 @@ export const useConfigStore = create<ConfigState>()(
           if (!fromG || !toG) return;
           const idx = fromG.buttons.findIndex((b) => b.id === buttonId);
           if (idx < 0) return;
-          // 与 copyButton 保持一致：占位符不是可移动的按钮。
-          // 否则占位会被当作真实按钮搬走，并因落点分支去掉 placeholder 标记，
-          // 变成一个永久占用格子的「空白」按钮。
-          if (isPlaceholder(fromG.buttons[idx]!)) return;
-          // 跨分组时先在同一份 draft 上判断目标容量，避免多次调用读到旧快照
-          if (fromGroupId !== toGroupId) {
-            const hasSlot = toG.buttons.some((b) => isPlaceholder(b));
-            if (!hasSlot && toG.buttons.length >= groupCapacity(toG)) return;
-          }
-          // 所有校验都在变更前完成；这里取出按钮再 splice 是安全的，
-          // 不在 splice 之后做可能失败的判断，避免留下半改的 draft。
           const btn = fromG.buttons[idx];
-          if (!btn) return;
-          fromG.buttons.splice(idx, 1);
-          if (fromGroupId !== toGroupId) {
-            // 源位置留空，避免后续按钮整体前移
-            fromG.buttons.splice(idx, 0, createPlaceholder(makeId("ph")));
-            // 优先按用户拖拽的落点位置插入；只有落点非法时才回填第一个空位。
-            // （此前总是回填第一个空白占位，导致拖到第 5 格却跑到第 1 格）
-            const target = Math.max(0, Math.min(index, toG.buttons.length));
-            const at = toG.buttons[target];
-            if (at && isPlaceholder(at)) {
-              toG.buttons[target] = { ...btn, placeholder: undefined };
-            } else if (toG.buttons.length >= groupCapacity(toG)) {
-              // 落点被占用且已满：回填第一个空位，仍无则放弃（不应发生，前置已校验）
-              const slot = toG.buttons.findIndex((b) => isPlaceholder(b));
-              if (slot >= 0) {
-                toG.buttons[slot] = { ...btn, placeholder: undefined };
-              } else {
-                toG.buttons.splice(target, 0, btn);
-              }
-            } else {
-              toG.buttons.splice(target, 0, btn);
-            }
-          } else {
-            const target = Math.max(0, Math.min(index, toG.buttons.length));
-            toG.buttons.splice(target, 0, btn);
+          // 占位符不是可拖动按钮，否则会被当作真实按钮搬走而永久占格
+          if (!btn || isPlaceholder(btn)) return;
+
+          const capacity = groupCapacity(toG);
+          // 目标按「格子索引」理解，限制在容量范围内
+          const target = Math.max(0, Math.min(index, capacity - 1));
+
+          // 拖到自己身上：无变更，但不算失败（否则会弹出误报提示）
+          if (fromGroupId === toGroupId && target === idx) {
+            valid = true;
+            return;
           }
+
+          const at = toG.buttons[target];
+
+          if (at && !isPlaceholder(at)) {
+            // 落点已有按钮 → 两者互换，其余按钮位置一概不变
+            fromG.buttons[idx] = { ...at, placeholder: undefined };
+            toG.buttons[target] = { ...btn, placeholder: undefined };
+            valid = true;
+            moved = true;
+            return;
+          }
+
+          // 落点是空位 → 占据该格，源位置留空
+          fromG.buttons[idx] = createPlaceholder(makeId("ph"));
+          if (target < toG.buttons.length) {
+            // 该格已有占位符，直接覆盖
+            toG.buttons[target] = { ...btn, placeholder: undefined };
+          } else {
+            // 尾部空白格：补占位到目标索引后追加，保证落在用户指的那一格
+            while (toG.buttons.length < target) {
+              toG.buttons.push(createPlaceholder(makeId("ph")));
+            }
+            toG.buttons.push({ ...btn, placeholder: undefined });
+          }
+          valid = true;
           moved = true;
         });
         if (moved) scheduleSave();
-        return moved;
+        return valid;
       },
 
       setConfig: (config) => {
