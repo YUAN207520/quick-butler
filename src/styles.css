@@ -401,6 +401,22 @@ textarea {
   color: #fff;
 }
 
+/* 后台检测到新版本：按钮右上角一个小红点，不打断操作 */
+.tool-btn.has-update {
+  border-color: #d08cb0;
+  box-shadow: 0 1px 2px rgba(150, 90, 120, 0.06);
+}
+
+.update-dot {
+  width: 6px;
+  height: 6px;
+  margin-left: 1px;
+  border-radius: 50%;
+  background: #e0507f;
+  box-shadow: 0 0 0 2px rgba(224, 80, 127, 0.18);
+  flex: none;
+}
+
 .save-indicator {
   font-size: 10.5px;
   color: #8f6b7f;

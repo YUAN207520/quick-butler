@@ -82,11 +82,24 @@ export async function checkForUpdate(timeoutMs = 25000): Promise<UpdateInfo | nu
   const remotePromise = checkRemoteVersion(timeoutMs);
 
   const custom = await customPromise;
-  if (custom) {
-    pendingUpdate = custom;
+  if (custom.kind !== "unavailable") {
+    // 自定义通道已经给出结论，不必再等插件通道——它在部分网络下要等
+    // 约 21 秒的 SYN 重传。该通道稍后成功返回的句柄无人接收，
+    // 必须主动 close，否则每检查一次就漏一个资源表条目。
+    discardUpdate(pluginPromise);
+    if (custom.kind === "latest") {
+      return {
+        available: false,
+        latest: custom.version,
+        current: CURRENT_VERSION,
+        url: RELEASES_PAGE,
+        installable: true,
+      };
+    }
+    pendingUpdate = custom.update;
     return {
       available: true,
-      latest: custom.version,
+      latest: custom.update.version,
       current: CURRENT_VERSION,
       url: RELEASES_PAGE,
       installable: true,
@@ -119,6 +132,24 @@ export async function checkForUpdate(timeoutMs = 25000): Promise<UpdateInfo | nu
   return remote ? { ...remote, installable: false } : null;
 }
 
+/** 丢弃一条通道的结果：句柄没人接收时必须 close，否则插件侧资源一直占着 */
+function discardUpdate(pending: Promise<{ update: Update | null }>): void {
+  void pending
+    .then((r) => r.update?.close())
+    .catch(() => {
+      // 句柄取用失败时无事可做，静默即可
+    });
+}
+
+/**
+ * 自定义通道的结论。区分「已是最新」和「用不了」很重要：
+ * 前者说明通道确实工作了，不必再等慢速的插件通道；后者才需要回退。
+ */
+type CustomCheckResult =
+  | { kind: "update"; update: Update }
+  | { kind: "latest"; version: string }
+  | { kind: "unavailable" };
+
 /**
  * 自定义原生检查：清单与安装包都从 api.github.com 取。
  *
@@ -126,27 +157,19 @@ export async function checkForUpdate(timeoutMs = 25000): Promise<UpdateInfo | nu
  * 网络下会被解析到响应极慢的 IP（实测单次 SYN 重传约 21 秒）。这里改走
  * releases 列表拿资产 id，再让 Rust 侧用 5 秒连接超时取清单、构造句柄。
  *
- * 失败（开发环境无此命令、无正式版本、GitHub 限流）一律返回 null，
+ * 失败（开发环境无此命令、无正式版本、GitHub 限流）返回 unavailable，
  * 由上层回退到插件通道。
  */
-async function checkCustomNativeUpdate(): Promise<Update | null> {
+async function checkCustomNativeUpdate(): Promise<CustomCheckResult> {
   try {
-    const res = await fetch(RELEASES_API, {
-      headers: { Accept: "application/vnd.github+json" },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return null;
-    const releases = (await res.json()) as GitHubRelease[];
-    const rel = Array.isArray(releases)
-      ? releases.find((r) => !r.draft && !r.prerelease)
-      : undefined;
-    if (!rel?.tag_name) return null;
+    const rel = await fetchLatestRelease(10000);
+    if (!rel?.tag_name) return { kind: "unavailable" };
     const version = rel.tag_name.replace(/^v/i, "");
-    if (!isNewer(version, CURRENT_VERSION)) return null;
+    if (!isNewer(version, CURRENT_VERSION)) return { kind: "latest", version };
 
     const manifest = rel.assets?.find((a) => a.name === "latest.json");
     const installer = rel.assets?.find((a) => /-setup\.exe$/.test(a.name));
-    if (!manifest || !installer) return null;
+    if (!manifest || !installer) return { kind: "unavailable" };
 
     // Rust 命令会把 Update 句柄注册进资源表，返回元数据；据此还原实例。
     // 与插件 check() 的返回结构一致，因此下游调用无需区分来源。
@@ -154,19 +177,69 @@ async function checkCustomNativeUpdate(): Promise<Update | null> {
       manifestAssetId: manifest.id,
       installerAssetId: installer.id,
     });
-    return meta ? new Update(meta) : null;
+    return meta ? { kind: "update", update: new Update(meta) } : { kind: "latest", version };
   } catch (e) {
     console.warn("[update] 自定义更新通道不可用：", e);
-    return null;
+    return { kind: "unavailable" };
   }
 }
 
 /** GitHub releases 列表接口返回的字段子集 */
 interface GitHubRelease {
   tag_name?: string;
+  html_url?: string;
   draft?: boolean;
   prerelease?: boolean;
   assets?: { name: string; id: number }[];
+}
+
+/**
+ * releases 列表的共享缓存。
+ *
+ * 一次「关于」检查里，自定义通道、回退比对和后台探测都会看这份列表；
+ * 每次都单独请求会让单次检查吃掉 3 个 API 配额（未认证限额只有
+ * 每小时 60 次/IP）。这里用一次请求覆盖整个检查窗口。
+ *
+ * 同时缓存「进行中的请求」而不是只缓存结果：三条通道是并行发起的，
+ * 若只缓存已完成的结果，它们仍会各自发请求。
+ */
+const RELEASE_CACHE_TTL_MS = 60_000;
+let releaseCache: { at: number; release: GitHubRelease | null } | null = null;
+let releaseInFlight: Promise<GitHubRelease | null> | null = null;
+
+/** 取最新正式版本的列表项（带 60 秒缓存与并发去重） */
+async function fetchLatestRelease(timeoutMs: number): Promise<GitHubRelease | null> {
+  if (releaseCache && Date.now() - releaseCache.at < RELEASE_CACHE_TTL_MS) {
+    return releaseCache.release;
+  }
+  if (releaseInFlight) return releaseInFlight;
+
+  releaseInFlight = (async () => {
+    try {
+      const res = await fetch(RELEASES_API, {
+        headers: { Accept: "application/vnd.github+json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as GitHubRelease[];
+      const rel = Array.isArray(data) ? data.find((r) => !r.draft && !r.prerelease) : undefined;
+      const release = rel ?? null;
+      // 只缓存成功结果：失败（断网、限流）应让下一次检查重新尝试
+      if (release) releaseCache = { at: Date.now(), release };
+      return release;
+    } catch {
+      return null;
+    } finally {
+      releaseInFlight = null;
+    }
+  })();
+  return releaseInFlight;
+}
+
+/** 清空 releases 缓存。测试用；正常运行时无需调用。 */
+export function clearReleaseCache(): void {
+  releaseCache = null;
+  releaseInFlight = null;
 }
 
 /** 与插件 Update 构造参数一致，供自定义命令还原实例 */
@@ -217,36 +290,16 @@ async function checkNativeUpdate(
 
 /** 纯前端回退路径：查询 GitHub Releases 版本号并与当前版本比对 */
 async function checkRemoteVersion(timeoutMs: number): Promise<UpdateInfo | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(RELEASES_API, {
-      headers: { Accept: "application/vnd.github+json" },
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      tag_name?: string;
-      html_url?: string;
-      draft?: boolean;
-      prerelease?: boolean;
-    }[];
-    const rel = Array.isArray(data) ? data.find((r) => !r.draft && !r.prerelease) : undefined;
-    const tag = rel?.tag_name;
-    if (!tag) return null;
-    const latest = tag.replace(/^v/i, "");
-    return {
-      available: isNewer(latest, CURRENT_VERSION),
-      latest,
-      current: CURRENT_VERSION,
-      url: rel?.html_url || RELEASES_PAGE,
-      installable: false,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  const rel = await fetchLatestRelease(timeoutMs);
+  if (!rel?.tag_name) return null;
+  const latest = rel.tag_name.replace(/^v/i, "");
+  return {
+    available: isNewer(latest, CURRENT_VERSION),
+    latest,
+    current: CURRENT_VERSION,
+    url: rel.html_url || RELEASES_PAGE,
+    installable: false,
+  };
 }
 
 /**
@@ -305,13 +358,15 @@ export async function disposeNativeUpdate(): Promise<void> {
  * 回退路径（GitHub API 版本比对）能确认有新版本，却拿不到 Update 句柄，
  * 界面上只能提供外链下载。网络抖动导致的失败往往下一次就成功，
  * 让用户点一下重试比重新打开对话框更直接。
+ *
+ * 复用完整的检查流程而不是只试插件通道：自定义通道走 api.github.com，
+ * 比插件通道的 github.com 快一个数量级，重试时更该先试它。
  */
 export async function retryNativeUpdate(timeoutMs = 25000): Promise<boolean> {
-  await disposeNativeUpdate();
-  const native = await checkNativeUpdate(timeoutMs);
-  if (!native.ok || !native.update) return false;
-  pendingUpdate = native.update;
-  return true;
+  const info = await checkForUpdate(timeoutMs);
+  // 必须同时满足「有更新」和「拿到了句柄」：原生通道确认已是最新时
+  // installable 也是 true，但 pendingUpdate 为 null，交给下载会直接抛错。
+  return info?.available === true && info.installable && pendingUpdate !== null;
 }
 
 /** Releases 页面地址，供「开源说明」等场景直接打开 */
@@ -319,3 +374,105 @@ export const releasesPageUrl = RELEASES_PAGE;
 
 /** 仓库主页地址 */
 export const repoUrl = `https://github.com/${REPO}`;
+
+/** 上次后台检查的记录。localStorage 读写失败时退化为仅本会话有效。 */
+const LAST_CHECK_KEY = "quick-butler.update.lastCheck";
+
+/** 后台检查间隔：24 小时 */
+export const BACKGROUND_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 检查失败后的冷却：30 分钟。
+ *
+ * 失败（断网、被限流）不能按 24 小时算：GitHub 限额是按小时滚动的，
+ * 半小时后大概率已经恢复。若仍记为「今天查过了」，同一出口 IP 下的人
+ * 会在次日同一时段再次撞上尖峰，永远看不到更新提示。
+ */
+export const FAILED_CHECK_RETRY_MS = 30 * 60 * 1000;
+
+/** 首次检查的基础延迟：先把界面渲染完，不与启动时的配置加载抢带宽 */
+const FIRST_CHECK_BASE_DELAY_MS = 3000;
+
+/** 首次检查的抖动窗口：0~10 分钟 */
+const FIRST_CHECK_JITTER_MS = 10 * 60 * 1000;
+
+/**
+ * 首次后台检查的延迟。
+ *
+ * 抖动是为了错开多台机器同时开机的请求：API 限额按来源 IP 计，
+ * 同一出口 IP 下几十台机器会在开机瞬间制造远超限额的尖峰。
+ */
+export function firstCheckDelayMs(random: () => number = Math.random): number {
+  return FIRST_CHECK_BASE_DELAY_MS + Math.floor(random() * FIRST_CHECK_JITTER_MS);
+}
+
+/** 一次后台检查的记录 */
+export interface CheckRecord {
+  /** 检查时间（毫秒时间戳） */
+  at: number;
+  /** 是否拿到了服务端响应；false 表示失败，按较短冷却重试 */
+  ok: boolean;
+}
+
+/** 轻量探测的结果 */
+export interface ProbeOutcome {
+  /** 是否拿到了服务端响应；false 表示断网、限流或响应不可解析 */
+  reached: boolean;
+  /** 有新版本时为版本号（不带 v 前缀），其余情况为 null */
+  latest: string | null;
+}
+
+/**
+ * 轻量版本探测：只回答「有没有新版本」，不建立安装句柄。
+ *
+ * 为什么不复用 checkForUpdate：它会把 Update 句柄放进 pendingUpdate，
+ * 而后台检查与「关于」对话框的检查会互相 close 对方的句柄。这里只查版本号，
+ * 用户真要更新时再由对话框走完整通道。
+ *
+ * 用 reached 区分「没查到新版本」和「没查成」：前者应等一整天，
+ * 后者只该冷却一会儿就重试。
+ */
+export async function probeForUpdate(timeoutMs = 15000): Promise<ProbeOutcome> {
+  const rel = await fetchLatestRelease(timeoutMs);
+  if (!rel?.tag_name) return { reached: false, latest: null };
+  const latest = rel.tag_name.replace(/^v/i, "");
+  return { reached: true, latest: isNewer(latest, CURRENT_VERSION) ? latest : null };
+}
+
+/** 读取上次检查记录；损坏或不可用时返回 null（视为从未检查） */
+export function readLastCheck(): CheckRecord | null {
+  try {
+    const raw = localStorage.getItem(LAST_CHECK_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    // 旧版本只写入纯时间戳；JSON.parse 数字也落到这条分支
+    if (typeof parsed === "number") {
+      return Number.isFinite(parsed) && parsed > 0 ? { at: parsed, ok: true } : null;
+    }
+    if (parsed && typeof parsed === "object") {
+      const { at, ok } = parsed as Partial<CheckRecord>;
+      if (typeof at === "number" && Number.isFinite(at) && at > 0 && typeof ok === "boolean") {
+        return { at, ok };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** 记录本次检查（写失败不影响功能） */
+export function writeLastCheck(record: CheckRecord): void {
+  try {
+    localStorage.setItem(LAST_CHECK_KEY, JSON.stringify(record));
+  } catch {
+    // 隐私模式或存储已满：退化为仅本会话有效
+  }
+}
+
+/** 距离下次可检查还剩多少毫秒；<= 0 表示现在就该检查 */
+export function msUntilNextCheck(last: CheckRecord | null, now = Date.now()): number {
+  if (!last) return 0;
+  const interval = last.ok ? BACKGROUND_CHECK_INTERVAL_MS : FAILED_CHECK_RETRY_MS;
+  return last.at + interval - now;
+}

@@ -1,5 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkForUpdate, isNewer } from "../lib/update";
+// @vitest-environment jsdom
+// 时间戳持久化用例依赖 localStorage；jsdom 提供该 API，
+// 网络相关用例自己 mock fetch，不影响。
+import {
+  BACKGROUND_CHECK_INTERVAL_MS,
+  checkForUpdate,
+  clearReleaseCache,
+  CURRENT_VERSION,
+  FAILED_CHECK_RETRY_MS,
+  firstCheckDelayMs,
+  isNewer,
+  msUntilNextCheck,
+  probeForUpdate,
+  readLastCheck,
+  writeLastCheck,
+} from "../lib/update";
 
 // 自定义通道会 invoke Rust 命令；node 环境下没有 Tauri 运行时，
 // 统一在用例内按需 mock，避免每个用例真实调用抛错
@@ -48,6 +63,9 @@ describe("checkForUpdate", () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    // releases 列表有 60 秒共享缓存；用例各自 mock 不同的 fetch 响应，
+    // 不清缓存会读到上一个用例的结果
+    clearReleaseCache();
     // node 环境没有 Tauri 运行时，原生检查必然失败并打日志；
     // 这些用例只关心回退路径，日志噪音不利于定位真正的失败
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -172,6 +190,27 @@ describe("checkForUpdate", () => {
     );
   });
 
+  /**
+   * 「已是最新」是最常走的路径。自定义通道已经确认过，就不能再等插件
+   * 通道——那一路在部分网络下要等约 21 秒的 SYN 重传，会让最常见的情况
+   * 变成最慢的情况。这里用 5 秒的插件超时验证提前返回。
+   */
+  it("自定义通道确认已是最新时不等插件通道", async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => [{ tag_name: `v${CURRENT_VERSION}`, draft: false, prerelease: false }],
+    })) as unknown as typeof fetch;
+
+    const started = Date.now();
+    const info = await checkForUpdate(5000);
+    const elapsed = Date.now() - started;
+
+    expect(info?.available).toBe(false);
+    expect(info?.installable).toBe(true);
+    // 插件通道要等满 5 秒超时；提前返回说明没有串行等待
+    expect(elapsed).toBeLessThan(2000);
+  });
+
   /** 列表里缺资产（如手工会话未上传 latest.json）时应跳过新通道，不崩 */
   it("自定义通道缺少资产时回退，不抛错", async () => {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -185,5 +224,135 @@ describe("checkForUpdate", () => {
     expect(invoke).not.toHaveBeenCalled();
     expect(info?.installable).toBe(false);
     expect(info?.latest).toBe("9.9.9");
+  });
+});
+
+/**
+ * 后台探测只回答「有没有新版本」，不碰安装句柄。
+ * 关键点：它必须与「关于」对话框的检查互不干扰，因此这里断言它
+ * 不调用任何 Tauri 命令、结果只是版本号。
+ */
+describe("probeForUpdate", () => {
+  const realFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    clearReleaseCache();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const fakeFetch = (body: unknown, ok = true) =>
+    vi.fn().mockResolvedValue({
+      ok,
+      json: async () => body,
+    }) as unknown as typeof fetch;
+
+  it("有新版本时返回版本号（不带 v 前缀）", async () => {
+    globalThis.fetch = fakeFetch([{ tag_name: "v9.9.9", draft: false, prerelease: false }]);
+    expect(await probeForUpdate()).toEqual({ reached: true, latest: "9.9.9" });
+  });
+
+  it("已是最新时 reached=true 但 latest 为 null", async () => {
+    globalThis.fetch = fakeFetch([{ tag_name: "v1.0.0", draft: false, prerelease: false }]);
+    expect(await probeForUpdate()).toEqual({ reached: true, latest: null });
+  });
+
+  it("跳过 draft 与 prerelease", async () => {
+    globalThis.fetch = fakeFetch([
+      { tag_name: "v9.0.0", draft: true, prerelease: false },
+      { tag_name: "v8.0.0", draft: false, prerelease: false },
+    ]);
+    expect(await probeForUpdate()).toEqual({ reached: true, latest: "8.0.0" });
+  });
+
+  it("网络异常时 reached=false，不抛错", async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error("断网")) as unknown as typeof fetch;
+    expect(await probeForUpdate()).toEqual({ reached: false, latest: null });
+  });
+
+  it("被限流（HTTP 403）时 reached=false", async () => {
+    globalThis.fetch = fakeFetch({ message: "API rate limit exceeded" }, false);
+    expect(await probeForUpdate()).toEqual({ reached: false, latest: null });
+  });
+
+  it("不调用任何 Tauri 命令，不建立安装句柄", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    vi.mocked(invoke).mockClear();
+    globalThis.fetch = fakeFetch([{ tag_name: "v9.9.9", draft: false, prerelease: false }]);
+    await probeForUpdate();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("后台检查调度", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("首次检查延迟固定在 3 秒到 10 分 3 秒之间", () => {
+    expect(firstCheckDelayMs(() => 0)).toBe(3000);
+    expect(firstCheckDelayMs(() => 0.999999)).toBe(3000 + 600_000 - 1);
+  });
+
+  it("抖动足以错开同一出口 IP 下的机器：连续取值互不相同", () => {
+    const samples = new Set(Array.from({ length: 20 }, () => firstCheckDelayMs()));
+    expect(samples.size).toBeGreaterThan(15);
+  });
+
+  it("从未检查过时立刻可查", () => {
+    expect(msUntilNextCheck(null)).toBe(0);
+  });
+
+  it("成功的检查要等满 24 小时", () => {
+    const now = 1_800_000_000_000;
+    const record = { at: now, ok: true };
+    expect(msUntilNextCheck(record, now)).toBe(BACKGROUND_CHECK_INTERVAL_MS);
+    expect(msUntilNextCheck(record, now + BACKGROUND_CHECK_INTERVAL_MS)).toBeLessThanOrEqual(0);
+  });
+
+  it("失败的检查只等 30 分钟，限流恢复后能尽快补查", () => {
+    const now = 1_800_000_000_000;
+    const record = { at: now, ok: false };
+    expect(msUntilNextCheck(record, now)).toBe(FAILED_CHECK_RETRY_MS);
+    expect(msUntilNextCheck(record, now + FAILED_CHECK_RETRY_MS)).toBeLessThanOrEqual(0);
+  });
+});
+
+describe("检查记录持久化", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("写入后能读回同一份记录", () => {
+    writeLastCheck({ at: 1700000000000, ok: true });
+    expect(readLastCheck()).toEqual({ at: 1700000000000, ok: true });
+  });
+
+  it("能区分失败记录", () => {
+    writeLastCheck({ at: 1700000000000, ok: false });
+    expect(readLastCheck()).toEqual({ at: 1700000000000, ok: false });
+  });
+
+  it("从未检查过时返回 null", () => {
+    expect(readLastCheck()).toBeNull();
+  });
+
+  it("旧版本写入的纯时间戳当作成功记录", () => {
+    localStorage.setItem("quick-butler.update.lastCheck", "1700000000000");
+    expect(readLastCheck()).toEqual({ at: 1700000000000, ok: true });
+  });
+
+  it("值损坏时返回 null，不抛错", () => {
+    localStorage.setItem("quick-butler.update.lastCheck", "not-a-number");
+    expect(readLastCheck()).toBeNull();
+  });
+
+  it("字段类型不对时返回 null", () => {
+    localStorage.setItem("quick-butler.update.lastCheck", JSON.stringify({ at: "x", ok: true }));
+    expect(readLastCheck()).toBeNull();
   });
 });

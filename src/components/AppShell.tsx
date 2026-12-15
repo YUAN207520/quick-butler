@@ -18,6 +18,14 @@ import { ButtonEditor } from "./ButtonEditor";
 import { AboutDialog } from "./AboutDialog";
 import { useContextMenu } from "./ContextMenu";
 import { getAutostart, openAppFolder, setAutostart } from "../lib/ipc";
+import {
+  FAILED_CHECK_RETRY_MS,
+  firstCheckDelayMs,
+  msUntilNextCheck,
+  probeForUpdate,
+  readLastCheck,
+  writeLastCheck,
+} from "../lib/update";
 
 /** 待新增按钮的目标：分组与可选的空位 */
 export interface NewButtonTarget {
@@ -69,6 +77,53 @@ export function AppShell({
   /** 开机自启动状态：进入编辑模式时重新查询 */
   const [autostart, setAutostartState] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+
+  /** 后台探测到的新版本号；null 表示无更新或尚未成功检查 */
+  const [pendingVersion, setPendingVersion] = useState<string | null>(null);
+
+  /**
+   * 后台静默检查新版本：启动后延迟几秒（带抖动）跑一次。
+   *
+   * 只做轻量版本探测（probeForUpdate），不建立安装句柄，因此不会与
+   * 「关于」对话框的检查互相干扰。失败静默，绝不打扰使用。
+   */
+  useEffect(() => {
+    let cancelled = false;
+    let repeatTimer: ReturnType<typeof setInterval> | undefined;
+
+    const run = async (): Promise<void> => {
+      // 距下次可查还有余量就跳过，避免频繁启停时反复请求 API。
+      // 成功按 24 小时算、失败按 30 分钟算，限流恢复后能尽快补查。
+      if (msUntilNextCheck(readLastCheck()) > 0) return;
+      const outcome = await probeForUpdate();
+      if (cancelled) return;
+      // 记录是否真的拿到了响应：失败若也按一整天算，
+      // 同一出口 IP 下的人次日同一时段会再次撞上限流，永远看不到提示
+      writeLastCheck({ at: Date.now(), ok: outcome.reached });
+      if (outcome.latest) setPendingVersion(outcome.latest);
+    };
+
+    // 延迟 3 秒 + 0~10 分钟抖动：先把界面渲染完，同时错开
+    // 同一出口 IP 下多台机器同时开机制造的请求尖峰
+    const startTimer = setTimeout(() => {
+      void run();
+      // 长期驻留时按较短周期唤醒；是否真正发起请求由 msUntilNextCheck 决定
+      // （成功 24 小时、失败 30 分钟），失败后才能尽快重试
+      repeatTimer = setInterval(() => void run(), FAILED_CHECK_RETRY_MS);
+    }, firstCheckDelayMs());
+
+    return () => {
+      cancelled = true;
+      clearTimeout(startTimer);
+      if (repeatTimer !== undefined) clearInterval(repeatTimer);
+    };
+  }, []);
+
+  /** 点开「关于」即代表用户看到了提示，清掉红点 */
+  const openAbout = useCallback(() => {
+    setAboutOpen(true);
+    setPendingVersion(null);
+  }, []);
   useEffect(() => {
     if (!editing) return;
     // 快速反复进出编辑模式时，先发的请求可能后返回并覆盖较新结果，
@@ -191,12 +246,17 @@ export function AppShell({
         )}
 
         <button
-          className="tool-btn"
-          onClick={() => setAboutOpen(true)}
-          title="关于快捷管家：版本信息、开源说明与更新检查"
+          className={`tool-btn${pendingVersion ? " has-update" : ""}`}
+          onClick={openAbout}
+          title={
+            pendingVersion
+              ? `发现新版本 ${pendingVersion}，点击查看`
+              : "关于快捷管家：版本信息、开源说明与更新检查"
+          }
         >
           <IconInfo size={13} />
           关于
+          {pendingVersion && <span className="update-dot" aria-label="有新版本" />}
         </button>
 
         <button
