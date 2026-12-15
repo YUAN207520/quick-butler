@@ -119,6 +119,11 @@ cargo clippy --all-targets -- -D warnings
 cargo test            # Rust 单元测试
 ```
 
+测试环境默认是 `node`（纯逻辑测试最快）。需要渲染 DOM 的测试，在文件首行加
+`// @vitest-environment jsdom` 即可切到 jsdom，并按需使用
+`@testing-library/react`、`user-event` 与 `jest-dom` 断言
+（参考 `src/__tests__/Toasts.test.tsx`）。
+
 ### 构建安装包
 
 ```bash
@@ -312,7 +317,7 @@ cp "src-tauri/target/release/bundle/nsis/快捷管家_X.Y.Z_x64-setup.exe" \
 ```
 quick-butler/
 ├── src/                      # 前端（React + TS）
-│   ├── __tests__/            # 单元测试（vitest）
+│   ├── __tests__/            # 单元测试（vitest；UI 测试用 jsdom 环境）
 │   ├── components/           # 标题栏、横幅、分组面板、按钮、编辑器
 │   ├── hooks/                # 拖拽排序
 │   ├── lib/                  # IPC 封装、配置持久化、默认配置、参数解析

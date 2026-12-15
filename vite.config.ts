@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import pkg from "./package.json";
@@ -21,5 +22,12 @@ export default defineConfig({
     target: "chrome120",
     minify: "esbuild",
     sourcemap: false,
+  },
+  test: {
+    // 纯逻辑测试跑在 node 下更快；需要 DOM 的文件在顶部用
+    // `// @vitest-environment jsdom` 单独声明，避免全局拖慢
+    environment: "node",
+    setupFiles: ["./src/__tests__/setup.ts"],
+    include: ["src/**/*.test.{ts,tsx}"],
   },
 });

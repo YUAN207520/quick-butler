@@ -31,7 +31,7 @@ export default tseslint.config(
   },
   {
     // 测试文件允许使用 vitest 全局风格
-    files: ["**/__tests__/**/*.ts"],
-    languageOptions: { globals: { ...globals.node } },
+    files: ["**/__tests__/**/*.{ts,tsx}"],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
 );
