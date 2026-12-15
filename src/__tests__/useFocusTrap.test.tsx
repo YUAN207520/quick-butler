@@ -26,7 +26,84 @@ function Harness() {
   );
 }
 
+/** 与真实用法一致：hook 在抽屉组件内部，只在打开时挂载 */
+function Drawer({ onClose }: { onClose: () => void }) {
+  const trapRef = useFocusTrap<HTMLDivElement>(true);
+  return (
+    <div ref={trapRef} role="dialog">
+      {/* autoFocus 在 commit 阶段生效，早于 effect；用于验证 restoreRef 的记录时机 */}
+      <input autoFocus placeholder="名称" />
+      <button data-testid="close" onClick={onClose}>
+        关闭
+      </button>
+    </div>
+  );
+}
+
+function AutoFocusHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button data-testid="trigger" onClick={() => setOpen(true)}>
+        打开
+      </button>
+      {open && <Drawer onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+/** 嵌套：外层 trap 与内层 trap 同时存在（模拟抽屉里弹出确认框） */
+function NestedHarness() {
+  const outerRef = useFocusTrap<HTMLDivElement>(true);
+  const innerRef = useFocusTrap<HTMLDivElement>(true);
+  return (
+    <div>
+      <div ref={outerRef} role="dialog" aria-label="外层">
+        <button>外层按钮</button>
+      </div>
+      <div ref={innerRef} role="alertdialog" aria-label="内层">
+        <button>内层第一个</button>
+        <button>内层最后一个</button>
+      </div>
+    </div>
+  );
+}
+
 describe("useFocusTrap", () => {
+  it("嵌套时只有最上层 trap 生效，Tab 不会抢回外层", async () => {
+    // 回归用例：抽屉里弹出确认框时，若两个 trap 都拦截，
+    // 每次 Tab 会被外层拉回再被内层抢回，焦点在内层内部顺序被打断
+    const user = userEvent.setup();
+    render(<NestedHarness />);
+
+    const first = screen.getByText("内层第一个");
+    const last = screen.getByText("内层最后一个");
+    first.focus();
+
+    await user.tab();
+    // 应正常走到内层第二个元素，而不是被外层 trap 抢走
+    expect(document.activeElement).toBe(last);
+
+    await user.tab();
+    // 内层最后一个再 Tab → 回卷到内层第一个（最上层 trap 的循环）
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("抽屉内有 autoFocus 时，关闭后焦点仍回到触发按钮", async () => {
+    // 回归用例：restoreRef 若在 useEffect 里记录，读到的是抽屉自己的
+    // autoFocus 输入框，卸载时该元素已不存在，焦点会静默落回 body。
+    const user = userEvent.setup();
+    render(<AutoFocusHarness />);
+
+    const trigger = screen.getByTestId("trigger");
+    await user.click(trigger);
+    expect(document.activeElement?.tagName).toBe("INPUT");
+
+    await user.click(screen.getByTestId("close"));
+
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("Tab 从最后一个元素跳到第一个，不逃到容器外", async () => {
     const user = userEvent.setup();
     render(<Harness />);

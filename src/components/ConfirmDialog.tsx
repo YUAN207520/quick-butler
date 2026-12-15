@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { IconClose } from "./Icons";
+import { useFocusTrap } from "../hooks/useFocusTrap";
 
 interface ConfirmState {
   open: boolean;
@@ -41,6 +42,9 @@ export function ConfirmDialog() {
   const open = useConfirmStore((s) => s.open);
   const message = useConfirmStore((s) => s.message);
   const detail = useConfirmStore((s) => s.detail);
+  // 确认框通常是抽屉里的二次确认：抽屉的 trap 仍在生效，
+  // trap 栈保证只有最上层的确认框拦截 Tab，否则焦点会被拉回被遮挡的抽屉
+  const trapRef = useFocusTrap<HTMLDivElement>(open);
 
   useEffect(() => {
     if (!open) return;
@@ -57,7 +61,7 @@ export function ConfirmDialog() {
   return (
     <>
       <div className="confirm-backdrop" onClick={() => finish(false)} />
-      <div className="confirm-dialog" role="alertdialog" aria-modal="true">
+      <div ref={trapRef} className="confirm-dialog" role="alertdialog" aria-modal="true">
         <div className="confirm-header">
           <span className="confirm-title">请确认</span>
           <button className="drawer-close" onClick={() => finish(false)} title="关闭">

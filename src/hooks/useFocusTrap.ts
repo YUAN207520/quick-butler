@@ -5,6 +5,18 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
+ * 当前生效的 trap 栈。
+ *
+ * 抽屉里可能再弹出确认框，此时两者都是模态的。若两个 trap 都拦截 Tab，
+ * 每次按键会被反复重定向（抽屉把焦点拉回自己，确认框再抢回来）。
+ * 与 escStack 同一思路：只有栈顶的那个 trap 才真正拦截。
+ */
+const trapStack: symbol[] = [];
+
+const isTopTrap = (id: symbol): boolean =>
+  trapStack.length > 0 && trapStack[trapStack.length - 1] === id;
+
+/**
  * 把键盘焦点圈在容器内（focus trap），并在卸载后归还给打开前的元素。
  *
  * 抽屉与对话框都标了 `aria-modal="true"`，但仅靠这个属性浏览器不会阻止
@@ -19,13 +31,22 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean) {
   /** 打开前的焦点元素：关闭后还回去，避免键盘用户位置丢失 */
   const restoreRef = useRef<HTMLElement | null>(null);
 
+  // 必须在渲染期记录：抽屉内的 autoFocus 输入框在 commit 阶段就会拿到焦点，
+  // 早于任何 effect。若在 effect 里读 activeElement，读到的是抽屉自己的输入框，
+  // 卸载时它已不存在，焦点只能落回 body。
+  // 渲染期读取 DOM 不是副作用，仅在首次渲染时赋值一次。
+  if (restoreRef.current === null) {
+    restoreRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+
   useEffect(() => {
     if (!active) return;
     const container = ref.current;
     if (!container) return;
 
-    restoreRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const owner = Symbol("focus-trap");
+    trapStack.push(owner);
 
     const focusables = () =>
       Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => {
@@ -38,6 +59,8 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean) {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Tab") return;
+      // 上层还有别的模态（如抽屉里弹出的确认框）时让位，避免互相抢焦点
+      if (!isTopTrap(owner)) return;
       const list = focusables();
       if (list.length === 0) {
         // 容器内无可聚焦元素：阻止焦点逃到背后界面
@@ -65,6 +88,8 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean) {
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
+      const i = trapStack.lastIndexOf(owner);
+      if (i >= 0) trapStack.splice(i, 1);
       const restore = restoreRef.current;
       // 只还给仍挂在文档上的元素：触发按钮可能已被删除
       if (restore && document.contains(restore)) restore.focus();

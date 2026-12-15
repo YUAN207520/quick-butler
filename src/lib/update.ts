@@ -115,8 +115,15 @@ async function checkNativeUpdate(
     timer = setTimeout(() => resolve("timeout"), timeoutMs);
   });
   try {
-    const result = await Promise.race([check(), timeout]);
-    if (result === "timeout") return { ok: false, update: null };
+    const pending = check();
+    const result = await Promise.race([pending, timeout]);
+    if (result === "timeout") {
+      // check() 本身无法取消：超时后它仍会跑完。若它随后成功返回一个 Update，
+      // 该句柄已被丢弃、没人会 close，插件侧资源会一直占着。
+      // 只在超时分支挂回收——正常返回时句柄交给调用方使用。
+      void pending.then((u) => u?.close?.().catch(() => {})).catch(() => {});
+      return { ok: false, update: null };
+    }
     return { ok: true, update: result ?? null };
   } catch {
     // 开发环境没装插件、清单 404、网络失败都会抛错 → 统一视为不可用

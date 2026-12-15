@@ -483,14 +483,27 @@ fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
 /// `.名字.<seq>.tmp`。seq 每次递增永不复用，不清理会长期累积。
 /// 只处理「以 . 开头且以 .tmp 结尾」的文件，且仅限应用自己的配置目录，
 /// 不会误伤用户的其它文件。
-fn cleanup_stale_temp_files(dir: &Path) {
+///
+/// `not_after` 是一个时间闸门：只删修改时间早于它的文件。清扫在后台线程
+/// 执行，同一时刻可能有保存请求正在写临时文件，不设闸门会把它删掉，
+/// 导致那次保存失败。传入「清扫任务开始时刻」即可，此后新出现的临时文件
+/// 属于在途写入，留给下次启动处理。
+fn cleanup_stale_temp_files(dir: &Path, not_after: std::time::SystemTime) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with('.') && name.ends_with(".tmp") {
+        if !(name.starts_with('.') && name.ends_with(".tmp")) {
+            continue;
+        }
+        let stale = match entry.metadata().and_then(|m| m.modified()) {
+            Ok(modified) => modified < not_after,
+            // 拿不到时间戳时宁可留着，避免误删在途文件
+            Err(_) => false,
+        };
+        if stale {
             if let Err(e) = fs::remove_file(entry.path()) {
                 eprintln!("清理临时文件 {} 失败：{e}", name);
             }
@@ -849,11 +862,18 @@ static LAST_PERSISTED_STATE: OnceLock<Mutex<Option<WindowState>>> = OnceLock::ne
 /// 只在内容变化时写盘。
 fn persist_window_state_if_changed(app: &AppHandle<impl Runtime>, state: WindowState) {
     let cache = LAST_PERSISTED_STATE.get_or_init(|| Mutex::new(None));
+    let mut unchanged = false;
     if let Ok(mut guard) = cache.lock() {
-        if *guard == Some(state) {
+        unchanged = *guard == Some(state);
+        *guard = Some(state);
+    }
+    if unchanged {
+        // 缓存只说明「上次写过」，磁盘文件可能已被清理工具或用户删掉。
+        // 目录不存在时 window_state_file 仍会返回路径，故直接查文件本身。
+        let on_disk = window_state_file(app).is_some_and(|p| p.exists());
+        if on_disk {
             return;
         }
-        *guard = Some(state);
     }
     persist_window_state(app, state);
 }
@@ -908,8 +928,10 @@ pub fn run() {
             });
             // 清扫上次异常退出可能遗留的临时文件（见 cleanup_stale_temp_files）。
             // 放到后台线程：read_dir + remove_file 在慢盘上同样是阻塞 IO。
+            // 闸门取「此刻」：本会话之后写入的临时文件属于在途保存，不能删。
+            let sweep_before = std::time::SystemTime::now();
             if let Ok(dir) = app_data_dir(app.handle()) {
-                std::thread::spawn(move || cleanup_stale_temp_files(&dir));
+                std::thread::spawn(move || cleanup_stale_temp_files(&dir, sweep_before));
             }
             // 恢复上次的窗口尺寸/位置；若上次坐标已不在任何显示器内（如拔掉副屏），
             // 则跳过位置恢复，让窗口按配置居中，避免跑到屏幕外。
@@ -1121,6 +1143,78 @@ mod tests {
         assert!(leftovers.is_empty(), "临时文件未清理：{leftovers:?}");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 清扫只应删掉「点开头 + .tmp 结尾」的残留，不能碰正常配置与用户文件。
+    #[test]
+    fn cleanup_removes_only_stale_temp_files() {
+        let dir = std::env::temp_dir().join(format!("qb_cleanup_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+
+        // 应当被清理：atomic_write_text 被强杀时留下的形式
+        let stale = [".shortcuts.json.0.tmp", ".window-state.json.7.tmp"];
+        for name in stale {
+            fs::write(dir.join(name), "partial").unwrap();
+        }
+        // 应当保留：正常配置、普通 json、名称里含 tmp 但不符合模式的文件
+        let keep = [
+            "shortcuts.json",
+            "window-state.json",
+            "notes.txt",
+            "tmpfile.json",
+            "archive.tmp.bak",
+        ];
+        for name in keep {
+            fs::write(dir.join(name), "keep").unwrap();
+        }
+
+        // 文件是三秒内刚写下的，闸门取「未来」才能确定地判为遗留；
+        // 若取 now()，文件系统的粗粒度时间戳可能让两者相等而逃过清理
+        cleanup_stale_temp_files(
+            &dir,
+            std::time::SystemTime::now() + std::time::Duration::from_secs(60),
+        );
+
+        for name in stale {
+            assert!(!dir.join(name).exists(), "遗留临时文件未删除：{name}");
+        }
+        for name in keep {
+            assert!(dir.join(name).exists(), "正常文件被误删：{name}");
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 时间闸门之后的临时文件属于在途保存，清扫必须放过。
+    ///
+    /// 清扫在后台线程跑，同一时刻可能有 save_config 正写到一半；
+    /// 删掉它的临时文件会让那次保存失败。
+    #[test]
+    fn cleanup_skips_temp_files_created_after_gate() {
+        let dir = std::env::temp_dir().join(format!("qb_cleanup_gate_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let in_flight = ".shortcuts.json.9.tmp";
+        fs::write(dir.join(in_flight), "writing").unwrap();
+        // 闸门早于文件创建时间 → 文件被视为在途，不能删
+        let gate = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        cleanup_stale_temp_files(&dir, gate);
+        assert!(dir.join(in_flight).exists(), "在途临时文件被误删");
+
+        // 闸门晚于文件创建时间 → 视为上次遗留，应当清掉
+        let gate = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        cleanup_stale_temp_files(&dir, gate);
+        assert!(!dir.join(in_flight).exists(), "遗留临时文件未删除");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 目录不存在时清扫不应 panic（首次运行时配置目录可能尚未创建）。
+    #[test]
+    fn cleanup_handles_missing_directory() {
+        let dir = std::env::temp_dir().join(format!("qb_cleanup_missing_{}", std::process::id()));
+        cleanup_stale_temp_files(&dir, std::time::SystemTime::now());
     }
 
     #[test]
