@@ -18,7 +18,7 @@ import { isConfirmOpen, confirmDialog } from "./ConfirmDialog";
  * 关于对话框：版本号、简单介绍、开源说明、更新检查与安装。
  *
  * 打开时自动静默检查一次更新（失败不提示），也可点「检查更新」手动重试。
- * 原生 updater 可用时支持应用内下载安装（自动重启）；否则回退为
+ * 原生 updater 可用时支持应用内下载安装（安装后不自动重启）；否则回退为
  * 打开浏览器手动下载。外部链接统一走 open_target 命令，与按钮点击
  * 同一套 URL 白名单，不在前端直接 window.open，避免绕过 scheme 校验。
  */
@@ -54,7 +54,7 @@ export function AboutDialog({
   const [state, setState] = useState<CheckState>({ kind: "idle" });
   // 手动检查可能被连点，自动检查也可能尚未返回；只采纳最新一次请求的结果
   const checkSeqRef = useRef(0);
-  // 下载/安装过程中关闭对话框：卸载后不再 setState，也不再重启应用
+  // 下载/安装过程中关闭对话框：卸载后不再 setState
   const aliveRef = useRef(true);
 
   useEffect(() => {
@@ -85,7 +85,7 @@ export function AboutDialog({
     );
   }, []);
 
-  /** 应用内下载安装：Windows 上安装器启动后应用会自动退出并重启 */
+  /** 应用内下载安装：Windows 上安装器启动后应用会自行退出，安装后不再自动重启 */
   const runInstall = useCallback(async (latest: string) => {
     const seq = checkSeqRef.current;
     setState({ kind: "downloading", latest, percent: null });
@@ -99,7 +99,7 @@ export function AboutDialog({
         });
       });
       // 正常路径下应用已随安装器退出，走不到这里；
-      // 若仍能返回（如平台差异），提示用户可以重启进入新版本
+      // 若仍能返回（如平台差异），提示用户安装结束后自行打开应用
       if (!aliveRef.current) return;
       setState({ kind: "installing" });
     } catch (e) {
@@ -281,7 +281,7 @@ export function AboutDialog({
               (state.percent === null
                 ? `正在下载 ${state.latest}…`
                 : `正在下载 ${state.latest}… ${state.percent}%`)}
-            {state.kind === "installing" && "安装完成，正在重启…"}
+            {state.kind === "installing" && "安装完成，可重新打开应用"}
             {state.kind === "available" && (
               <>
                 发现新版本 {state.latest}

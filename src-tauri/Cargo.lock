@@ -2749,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "quick-butler"
-version = "1.0.10"
+version = "1.0.11"
 dependencies = [
  "serde",
  "serde_json",

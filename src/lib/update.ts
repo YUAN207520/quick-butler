@@ -304,8 +304,9 @@ async function checkRemoteVersion(timeoutMs: number): Promise<UpdateInfo | null>
 
 /**
  * 下载并安装更新。
- * Windows 上插件会在安装器成功启动后自行退出当前应用，并在安装完成后重启，
- * 因此本函数不会正常返回——调用方只需处理下载阶段的进度与错误。
+ * Windows 上插件会在安装器成功启动后自行退出当前应用，安装完成后
+ * 不会自动重启——本函数因此不会正常返回，调用方只需处理下载阶段的
+ * 进度与错误；安装结束后由用户自行打开应用。
  */
 export async function downloadAndInstall(onProgress: DownloadProgress): Promise<void> {
   const update = pendingUpdate;
@@ -329,8 +330,9 @@ export async function downloadAndInstall(onProgress: DownloadProgress): Promise<
       }
     },
     {
-      // 安装完成后由安装器拉起新版本，避免出现「装完却没有界面」的空窗
-      restartAfterInstall: true,
+      // 安装完成后不自动拉起新版本：由用户自行打开应用。
+      // 安装器同样移除了完成页的「运行」选项，两条路径都不主动启动应用。
+      restartAfterInstall: false,
       // Rust 侧构造的句柄不带总超时（插件固定为 None），下载 2MB 安装包
       // 若卡在停滞连接上会一直转圈；5 分钟足够慢网，也能兜住死连接。
       timeout: 300_000,
