@@ -246,20 +246,22 @@ Authenticode 代码签名是两套独立机制：前者用于校验「更新包�
 
 首次启用前需完成两步配置：
 
-1. 生成密钥对（私钥不入库，公钥写入 `src-tauri/tauri.conf.json` 的
-   `plugins.updater.pubkey`）：
+1. 生成密钥对（私钥**不要放在仓库目录内**，公钥写入
+   `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`）：
 
    ```pwsh
-   npx tauri signer generate -w ./updater.key --ci -p ""
+   npx tauri signer generate -w "$env:USERPROFILE\.tauri-signing\quick-butler\updater.key" --ci -p ""
    ```
 
-   `.gitignore` 已排除 `updater.key` 与 `updater.key.pub`。
+   私钥与源码同目录的风险在于：误 `git add`、或把项目目录打包发给别人时，
+   泄露的私钥可被用来伪造更新包（更新地址指向本项目 Release）。
+   `.gitignore` 已排除 `updater.key` / `*.key` 作为双保险，但位置隔离才是根本。
 
 2. 在仓库 Settings → Secrets and variables → Actions 添加：
 
    | 名称 | 内容 |
    |---|---|
-   | `TAURI_SIGNING_PRIVATE_KEY` | `updater.key` 文件的完整内容 |
+   | `TAURI_SIGNING_PRIVATE_KEY` | 本机 `%USERPROFILE%\.tauri-signing\quick-butler\updater.key` 的完整内容 |
    | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 生成密钥时设置的密码；无密码可留空 |
 
 **务必离线备份私钥**：丢失后无法再为已发布的旧版本推送更新

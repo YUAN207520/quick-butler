@@ -1,6 +1,7 @@
 import {
   MAX_MULTI_GAP_MS,
   MAX_MULTI_ITEMS,
+  MAX_WORK_DIR_LEN,
   TARGET_KIND_LABEL,
   type MultiItem,
   type SingleKind,
@@ -56,8 +57,8 @@ const PLACEHOLDER: Record<SingleKind, string> = {
 interface Props {
   items: ItemDraft[];
   onChange: (updater: (prev: ItemDraft[]) => ItemDraft[]) => void;
-  /** 为某一行弹出与类型匹配的选择框 */
-  onPickItem: (index: number) => void;
+  /** 为某一行弹出与类型匹配的选择框；用 uid 定位，避免异步返回时行号已错位 */
+  onPickItem: (uid: string) => void;
   /** 成员之间的启动间隔（毫秒），0 表示同时启动 */
   gapMs: number;
   onGapChange: (gapMs: number) => void;
@@ -118,19 +119,31 @@ export function SuperItemsEditor({ items, onChange, onPickItem, gapMs, onGapChan
                 className="multi-item-pick"
                 title={it.kind === "url" ? "网页链接无需浏览" : "浏览选择"}
                 disabled={it.kind === "url"}
-                onClick={() => onPickItem(i)}
+                onClick={() => onPickItem(it.uid)}
               >
                 <IconFolderOpen size={12} />
               </button>
             </div>
             {it.kind === "app" && (
-              <input
-                className="input multi-item-sub"
-                value={it.argsText}
-                spellCheck={false}
-                placeholder="启动参数（可选），空格分隔"
-                onChange={(e) => updateAt(i, { argsText: e.target.value })}
-              />
+              <>
+                <input
+                  className="input multi-item-sub"
+                  value={it.argsText}
+                  spellCheck={false}
+                  placeholder="启动参数（可选），空格分隔"
+                  onChange={(e) => updateAt(i, { argsText: e.target.value })}
+                />
+                {/* 工作目录会参与启动与校验，必须可见可改：
+                    否则从旧配置带来的值用户既看不见也没法清掉 */}
+                <input
+                  className="input multi-item-sub"
+                  value={it.workDir ?? ""}
+                  spellCheck={false}
+                  maxLength={MAX_WORK_DIR_LEN}
+                  placeholder="工作目录（可选）"
+                  onChange={(e) => updateAt(i, { workDir: e.target.value || undefined })}
+                />
+              </>
             )}
           </div>
         ))}

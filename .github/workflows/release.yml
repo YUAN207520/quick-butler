@@ -84,6 +84,22 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
+      # 打包前必须验证：
+      # CI 只在 master 分支跑，若 tag 打在未合入 master 的提交上，
+      # 这里不做检查就等于从未验证过的代码直接发布给用户。
+      - name: 类型检查
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
+
+      - name: 前端单元测试
+        run: npm test
+
+      - name: Rust 单元测试
+        run: cargo test
+        working-directory: src-tauri
+
       # beforeBuildCommand 会自动执行 tsc + vite build
       - name: 构建安装包
         run: npm run tauri build

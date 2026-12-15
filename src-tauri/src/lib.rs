@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
@@ -476,6 +477,27 @@ fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
     })
 }
 
+/// 清扫上次异常退出遗留的临时文件。
+///
+/// atomic_write_text 在 rename 之前若进程被强杀，会在配置目录留下
+/// `.名字.<seq>.tmp`。seq 每次递增永不复用，不清理会长期累积。
+/// 只处理「以 . 开头且以 .tmp 结尾」的文件，且仅限应用自己的配置目录，
+/// 不会误伤用户的其它文件。
+fn cleanup_stale_temp_files(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') && name.ends_with(".tmp") {
+            if let Err(e) = fs::remove_file(entry.path()) {
+                eprintln!("清理临时文件 {} 失败：{e}", name);
+            }
+        }
+    }
+}
+
 #[tauri::command]
 async fn save_config<R: Runtime>(app: AppHandle<R>, content: String) -> Result<(), String> {
     if let Some(msg) = validate_content_size(&content) {
@@ -740,9 +762,20 @@ struct Rect {
 /// 两个矩形是否有足够大的可见交集。
 /// 要求宽、高两个方向都达到最小可见阈值（避免窗口只剩一条细边时
 /// 仍被判定为可见），否则视为已移出屏幕并回退到默认位置。
+///
+/// 用 saturating_add：x/width 来自可被手工篡改的 window-state.json，
+/// 极端值下普通加法在 debug 构建会 panic、release 构建会回绕出错。
 fn rects_overlap_enough(win: Rect, screen: Rect) -> bool {
-    let overlap_w = (win.x + win.width).min(screen.x + screen.width) - win.x.max(screen.x);
-    let overlap_h = (win.y + win.height).min(screen.y + screen.height) - win.y.max(screen.y);
+    let overlap_w = win
+        .x
+        .saturating_add(win.width)
+        .min(screen.x.saturating_add(screen.width))
+        .saturating_sub(win.x.max(screen.x));
+    let overlap_h = win
+        .y
+        .saturating_add(win.height)
+        .min(screen.y.saturating_add(screen.height))
+        .saturating_sub(win.y.max(screen.y));
     overlap_w >= MIN_VISIBLE_OVERLAP_W && overlap_h >= MIN_VISIBLE_OVERLAP_H
 }
 
@@ -806,6 +839,25 @@ fn persist_window_state(app: &AppHandle<impl Runtime>, state: WindowState) {
     }
 }
 
+/// 上次窗口状态落盘时使用的还原几何。
+///
+/// 窗口关闭与进程退出会各触发一次写盘，内容通常完全相同；而
+/// atomic_write_text 含 fsync，在事件循环线程上重复执行会让关闭卡顿
+/// （慢盘或杀软扫描时尤其明显）。记住上次写过的值，内容未变就跳过。
+static LAST_PERSISTED_STATE: OnceLock<Mutex<Option<WindowState>>> = OnceLock::new();
+
+/// 只在内容变化时写盘。
+fn persist_window_state_if_changed(app: &AppHandle<impl Runtime>, state: WindowState) {
+    let cache = LAST_PERSISTED_STATE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = cache.lock() {
+        if *guard == Some(state) {
+            return;
+        }
+        *guard = Some(state);
+    }
+    persist_window_state(app, state);
+}
+
 /// 采集当前窗口几何信息。
 /// 最小化时 Windows 报告的几何是退化值（位置 -32000、尺寸极小的占位值），
 /// 直接保存会让下次启动得到一个奇形怪状的小窗；因此最小化时返回 None，
@@ -854,9 +906,15 @@ pub fn run() {
                     }
                 }
             });
+            // 清扫上次异常退出可能遗留的临时文件（见 cleanup_stale_temp_files）。
+            // 放到后台线程：read_dir + remove_file 在慢盘上同样是阻塞 IO。
+            if let Ok(dir) = app_data_dir(app.handle()) {
+                std::thread::spawn(move || cleanup_stale_temp_files(&dir));
+            }
             // 恢复上次的窗口尺寸/位置；若上次坐标已不在任何显示器内（如拔掉副屏），
             // 则跳过位置恢复，让窗口按配置居中，避免跑到屏幕外。
-            if let Some(state) = load_window_state(app.handle()) {
+            let restored = load_window_state(app.handle());
+            if let Some(state) = restored {
                 if let Some(win) = app.get_webview_window("main") {
                     let width = state
                         .width
@@ -904,6 +962,19 @@ pub fn run() {
                         });
                     }
                 }
+            } else if let Some(win) = app.get_webview_window("main") {
+                // 首次运行：没有保存的几何，用配置里的初始尺寸作为「非最大化」
+                // 还原目标。否则用户一上来就最大化再关闭，关闭时没有可用的还原
+                // 尺寸，最大化后的全屏尺寸会被当作普通几何落盘，下次点「向下还原」
+                // 就得到一个铺满屏幕的窗口。
+                if let Some(state) = capture_window_state(&win) {
+                    if let Ok(mut guard) = RESTORE_GEOMETRY.lock() {
+                        *guard = Some(WindowState {
+                            maximized: false,
+                            ..state
+                        });
+                    }
+                }
             }
             Ok(())
         })
@@ -936,7 +1007,7 @@ pub fn run() {
                                     }
                                 }
                             }
-                            persist_window_state(&app, state);
+                            persist_window_state_if_changed(&app, state);
                         }
                     }
                 }
@@ -972,7 +1043,7 @@ pub fn run() {
                                 }
                             }
                         }
-                        persist_window_state(app, state);
+                        persist_window_state_if_changed(app, state);
                     }
                 }
             }
@@ -1089,6 +1160,41 @@ mod tests {
                 height: 300,
             },
             screen
+        ));
+    }
+
+    /// 窗口几何来自可被手工篡改的 window-state.json，极端坐标不能 panic。
+    #[test]
+    fn overlap_does_not_overflow_on_extreme_coordinates() {
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        // x + width 会超出 i32 上限：旧实现 debug 下 panic，release 下回绕
+        assert!(!rects_overlap_enough(
+            Rect {
+                x: i32::MAX - 10,
+                y: 100,
+                width: 400,
+                height: 300,
+            },
+            screen
+        ));
+        assert!(!rects_overlap_enough(
+            Rect {
+                x: 100,
+                y: 100,
+                width: 400,
+                height: 300,
+            },
+            Rect {
+                x: i32::MIN,
+                y: i32::MIN,
+                width: i32::MAX,
+                height: i32::MAX,
+            }
         ));
     }
 

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { TargetKind } from "../types/config";
+import type { SingleKind } from "../types/config";
 
 export interface LaunchResult {
   ok: boolean;
@@ -7,7 +7,9 @@ export interface LaunchResult {
 }
 
 export interface LaunchRequest {
-  kind: TargetKind;
+  // 必须是单目标类型：Rust 侧 TargetKind 没有 multi 变体，
+  // 误传超级按钮只会在运行时得到一句「序列化失败」，在类型上拦住更好
+  kind: SingleKind;
   target: string;
   args?: string[];
   workDir?: string;

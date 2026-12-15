@@ -53,10 +53,20 @@ export const ShortcutTile = memo(function ShortcutTile({
         : button.kind === "app"
           ? "app"
           : "";
-  const accentClass = accent ? ` accent-${accent}` : "";
+  const accentClass = accent ? `accent-${accent}` : "";
 
   // 拖拽落点指示：高亮整个目标格子（占据 / 互换都是整格语义，不再区分插入线）
-  const dropClass = dropTargetIndex === index ? " drop-target" : "";
+  const dropClass = dropTargetIndex === index ? "drop-target" : "";
+
+  const className = [
+    "shortcut",
+    accentClass,
+    editing ? "editing" : "",
+    dragging ? "dragging" : "",
+    dropClass,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   const menuItems = useMemo(
     () => [
@@ -92,11 +102,7 @@ export const ShortcutTile = memo(function ShortcutTile({
 
   return (
     <div
-      className={
-        ["shortcut", accentClass, editing ? "editing" : "", dragging ? "dragging" : ""]
-          .filter(Boolean)
-          .join(" ") + dropClass
-      }
+      className={className}
       role="button"
       tabIndex={0}
       // 读屏播报简洁名称；完整信息（目标/备注）由 title 承载
