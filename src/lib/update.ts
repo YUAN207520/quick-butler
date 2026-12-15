@@ -6,7 +6,8 @@
  * 版本号在构建时由 Vite 注入；updater 配置（pubkey / endpoints）见 tauri.conf.json。
  */
 
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import { invoke } from "@tauri-apps/api/core";
+import { check, Update } from "@tauri-apps/plugin-updater";
 
 /** 仓库坐标与版本来源。版本号在构建时由 Vite 注入。 */
 const REPO = "YUAN207520/quick-butler";
@@ -67,17 +68,35 @@ export function isNewer(remote: string, local: string): boolean {
 }
 
 /**
- * 检查更新。优先使用 updater 插件（返回可下载安装的 Update 句柄）；
- * 插件不可用或清单缺失时回退到 GitHub Releases 版本比对。
+ * 检查更新。优先走自定义原生通道（api.github.com，稳定），其次插件自带
+ * 的 `check()`（github.com，部分网络下握手很慢），最后回退纯版本比对。
  * 网络异常、超时一律返回 null（静默失败），不打扰用户。
  */
-export async function checkForUpdate(timeoutMs = 8000): Promise<UpdateInfo | null> {
+export async function checkForUpdate(timeoutMs = 25000): Promise<UpdateInfo | null> {
   // 每次检查都释放上一轮句柄，避免句柄与临时文件堆积
   await disposeNativeUpdate();
-  const native = await checkNativeUpdate(timeoutMs);
+  // 三条通道并行发起：自定义通道与插件通道都可能因网络慢等上数秒，
+  // 回退比对（通常几百毫秒）并行跑掉，前两者全失败时可直接用它的结果。
+  const customPromise = checkCustomNativeUpdate();
+  const pluginPromise = checkNativeUpdate(timeoutMs);
+  const remotePromise = checkRemoteVersion(timeoutMs);
+
+  const custom = await customPromise;
+  if (custom) {
+    pendingUpdate = custom;
+    return {
+      available: true,
+      latest: custom.version,
+      current: CURRENT_VERSION,
+      url: RELEASES_PAGE,
+      installable: true,
+    };
+  }
+
+  const native = await pluginPromise;
   if (native.ok) {
     if (!native.update) {
-      // 原生通道可用且确认已是最新，无需再做一次多余的远程查询
+      // 插件通道可用且确认已是最新
       return {
         available: false,
         latest: CURRENT_VERSION,
@@ -95,9 +114,69 @@ export async function checkForUpdate(timeoutMs = 8000): Promise<UpdateInfo | nul
       installable: true,
     };
   }
-  // 原生通道不可用（开发环境 / 清单缺失 / 网络异常）→ 回退纯版本比对
-  const remote = await checkRemoteVersion(timeoutMs);
+  // 原生通道不可用（开发环境 / 清单缺失 / 网络异常）→ 用回退比对结果
+  const remote = await remotePromise;
   return remote ? { ...remote, installable: false } : null;
+}
+
+/**
+ * 自定义原生检查：清单与安装包都从 api.github.com 取。
+ *
+ * 清单 `latest.json` 在发布时生成、只存在于 github.com，而该域名在部分
+ * 网络下会被解析到响应极慢的 IP（实测单次 SYN 重传约 21 秒）。这里改走
+ * releases 列表拿资产 id，再让 Rust 侧用 5 秒连接超时取清单、构造句柄。
+ *
+ * 失败（开发环境无此命令、无正式版本、GitHub 限流）一律返回 null，
+ * 由上层回退到插件通道。
+ */
+async function checkCustomNativeUpdate(): Promise<Update | null> {
+  try {
+    const res = await fetch(RELEASES_API, {
+      headers: { Accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return null;
+    const releases = (await res.json()) as GitHubRelease[];
+    const rel = Array.isArray(releases)
+      ? releases.find((r) => !r.draft && !r.prerelease)
+      : undefined;
+    if (!rel?.tag_name) return null;
+    const version = rel.tag_name.replace(/^v/i, "");
+    if (!isNewer(version, CURRENT_VERSION)) return null;
+
+    const manifest = rel.assets?.find((a) => a.name === "latest.json");
+    const installer = rel.assets?.find((a) => /-setup\.exe$/.test(a.name));
+    if (!manifest || !installer) return null;
+
+    // Rust 命令会把 Update 句柄注册进资源表，返回元数据；据此还原实例。
+    // 与插件 check() 的返回结构一致，因此下游调用无需区分来源。
+    const meta = await invoke<UpdateMeta | null>("check_update_native", {
+      manifestAssetId: manifest.id,
+      installerAssetId: installer.id,
+    });
+    return meta ? new Update(meta) : null;
+  } catch (e) {
+    console.warn("[update] 自定义更新通道不可用：", e);
+    return null;
+  }
+}
+
+/** GitHub releases 列表接口返回的字段子集 */
+interface GitHubRelease {
+  tag_name?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  assets?: { name: string; id: number }[];
+}
+
+/** 与插件 Update 构造参数一致，供自定义命令还原实例 */
+interface UpdateMeta {
+  rid: number;
+  currentVersion: string;
+  version: string;
+  date?: string;
+  body?: string;
+  rawJson: Record<string, unknown>;
 }
 
 /** 下载进度回调：received 为已下载字节，total 为总字节（可能为 0） */
@@ -122,11 +201,14 @@ async function checkNativeUpdate(
       // 该句柄已被丢弃、没人会 close，插件侧资源会一直占着。
       // 只在超时分支挂回收——正常返回时句柄交给调用方使用。
       void pending.then((u) => u?.close?.().catch(() => {})).catch(() => {});
+      console.warn(`[update] 原生更新检查超时（${timeoutMs}ms），回退到版本比对`);
       return { ok: false, update: null };
     }
     return { ok: true, update: result ?? null };
-  } catch {
-    // 开发环境没装插件、清单 404、网络失败都会抛错 → 统一视为不可用
+  } catch (e) {
+    // 开发环境没装插件、清单 404、网络失败都会抛错 → 统一视为不可用。
+    // 保留日志：静默失败时无法从用户侧判断到底卡在哪一步。
+    console.warn("[update] 原生更新检查失败，回退到版本比对：", e);
     return { ok: false, update: null };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
@@ -193,8 +275,13 @@ export async function downloadAndInstall(onProgress: DownloadProgress): Promise<
           break;
       }
     },
-    // 安装完成后由安装器拉起新版本，避免出现「装完却没有界面」的空窗
-    { restartAfterInstall: true },
+    {
+      // 安装完成后由安装器拉起新版本，避免出现「装完却没有界面」的空窗
+      restartAfterInstall: true,
+      // Rust 侧构造的句柄不带总超时（插件固定为 None），下载 2MB 安装包
+      // 若卡在停滞连接上会一直转圈；5 分钟足够慢网，也能兜住死连接。
+      timeout: 300_000,
+    },
   );
   // 安装完成后句柄失效，避免再次 close 抛错
   pendingUpdate = null;
@@ -210,6 +297,21 @@ export async function disposeNativeUpdate(): Promise<void> {
   } catch {
     // 句柄已失效时忽略：不影响用户继续使用
   }
+}
+
+/**
+ * 再试一次原生通道，只为拿到可安装的句柄。
+ *
+ * 回退路径（GitHub API 版本比对）能确认有新版本，却拿不到 Update 句柄，
+ * 界面上只能提供外链下载。网络抖动导致的失败往往下一次就成功，
+ * 让用户点一下重试比重新打开对话框更直接。
+ */
+export async function retryNativeUpdate(timeoutMs = 25000): Promise<boolean> {
+  await disposeNativeUpdate();
+  const native = await checkNativeUpdate(timeoutMs);
+  if (!native.ok || !native.update) return false;
+  pendingUpdate = native.update;
+  return true;
 }
 
 /** Releases 页面地址，供「开源说明」等场景直接打开 */

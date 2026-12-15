@@ -7,6 +7,7 @@ import {
   downloadAndInstall,
   releasesPageUrl,
   repoUrl,
+  retryNativeUpdate,
 } from "../lib/update";
 import { launchTarget } from "../lib/ipc";
 import { isTopEscOwner, pushEscOwner, removeEscOwner } from "../lib/escStack";
@@ -109,6 +110,24 @@ export function AboutDialog({
       setState({ kind: "install-failed", latest, message });
     }
   }, []);
+
+  /**
+   * 回退路径只比对出版本、拿不到安装句柄时的重试：网络抖动导致的
+   * 原生检查失败往往下一次就成功，比让用户去浏览器下载更省事。
+   */
+  const runRetryNative = useCallback(
+    async (latest: string, url: string) => {
+      setState({ kind: "checking" });
+      const ok = await retryNativeUpdate();
+      if (!ok) {
+        setState({ kind: "available", latest, url, installable: false });
+        onNotify("info", "暂时无法在应用内更新，可直接前往下载");
+        return;
+      }
+      void runInstall(latest);
+    },
+    [onNotify, runInstall],
+  );
 
   /**
    * 下载中关闭会中断任务，需要用户确认；其余状态直接关闭。
@@ -275,13 +294,24 @@ export function AboutDialog({
                     立即更新
                   </button>
                 ) : (
-                  <button
-                    className="about-link inline"
-                    onClick={() => openExternal(state.url, onNotify)}
-                    type="button"
-                  >
-                    前往下载 <IconExternal size={11} />
-                  </button>
+                  <>
+                    <button
+                      className="about-link inline"
+                      onClick={() => openExternal(state.url, onNotify)}
+                      type="button"
+                    >
+                      前往下载 <IconExternal size={11} />
+                    </button>
+                    {/* 回退通道拿不到安装句柄，但网络抖动可能已经恢复，
+                        给一个直接重试应用内更新的入口 */}
+                    <button
+                      className="about-link inline"
+                      onClick={() => void runRetryNative(state.latest, state.url)}
+                      type="button"
+                    >
+                      重试应用内更新
+                    </button>
+                  </>
                 )}
               </>
             )}
