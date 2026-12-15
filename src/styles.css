@@ -1736,11 +1736,6 @@ textarea {
   background-clip: content-box;
 }
 
-.drawer-body::-webkit-scrollbar-thumb {
-  background: #d9a8c2;
-  background-clip: content-box;
-}
-
 /* ============ 响应式 ============ */
 @media (max-width: 1340px) {
   .shortcut {
