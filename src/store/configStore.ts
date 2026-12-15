@@ -11,7 +11,13 @@ import {
 import type { AppConfig, ShortcutButton } from "../types/config";
 import { createDefaultConfig } from "../lib/defaults";
 import { makeId } from "../lib/id";
-import { loadConfig, readConfigCache, saveConfig, writeConfigCache } from "../lib/persist";
+import {
+  loadConfig,
+  readConfigCache,
+  saveConfig,
+  writeCacheRaw,
+  writeConfigCache,
+} from "../lib/persist";
 
 export type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 
@@ -129,7 +135,13 @@ export const useConfigStore = create<ConfigState>()(
           if (!pendingSave) return;
           pendingSave = false;
           setSaveState("saving");
-          await saveConfig(get().config);
+          const target = get().config;
+          const stamped = await saveConfig(target);
+          // 让热备份与磁盘共用同一个时间戳，否则缓存永远比磁盘「新」，
+          // 下次启动会白走一次「恢复较新缓存」的落盘分支。
+          // 保存期间配置若已被改动（immer 会换新引用），说明缓存里已是更新的
+          // 内容，此时回写会用旧快照覆盖掉它，必须跳过。
+          if (get().config === target) writeCacheRaw(stamped);
           // 写入期间若又有新改动（pendingSave 被置位或已重排防抖），保持「未保存」
           setSaveState(pendingSave || saveTimer !== null ? "dirty" : "saved");
         })

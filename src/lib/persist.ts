@@ -14,7 +14,7 @@ function nextStamp(): number {
 }
 
 /** 带写入时间戳的缓存写入；savedAt 用于启动时判断磁盘与热备份哪份更新。 */
-function writeCacheRaw(config: AppConfig): void {
+export function writeCacheRaw(config: AppConfig): void {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(config));
   } catch {
@@ -71,52 +71,48 @@ export async function loadConfig(): Promise<AppConfig> {
     console.warn("读取配置失败，尝试使用本地缓存", e);
   }
 
-  let config: AppConfig;
-  /** 是否已经通过 saveConfig 落盘（它会同时刷新磁盘与缓存的时间戳） */
-  let persisted = false;
-  if (disk && cached) {
-    const cachedNewer = (cached.savedAt ?? 0) > (disk.savedAt ?? 0);
-    config = cachedNewer ? cached : disk;
-    if (cachedNewer) {
-      // 热备份更新（上次可能在防抖窗口内退出）：回写磁盘让两份收敛
-      try {
-        await saveConfig(config);
-        persisted = true;
-      } catch (e) {
-        console.warn("恢复热备份到磁盘失败", e);
-      }
-    }
-  } else {
-    config = disk ?? cached ?? createDefaultConfig();
-  }
+  // 先选出较新的一份，再做收敛：若在收敛前就落盘，会先写一份未收敛内容、
+  // 收敛后又写一次，既多写一次盘又短暂把非法数据（超容量、重复 id）写进磁盘。
+  const cachedNewer = !!cached && !!disk && (cached.savedAt ?? 0) > (disk.savedAt ?? 0);
+  const picked = cachedNewer ? cached : (disk ?? cached ?? createDefaultConfig());
 
   // 磁盘/缓存里的配置可能被手工改坏（按钮超出容量、id 重复），统一收敛；
   // 同时兼容旧版本的默认署名（与文件导入共用同一条管线）
-  const processed = postProcessConfig(config);
-  const migrated = processed.groups !== config.groups || processed.designer !== config.designer;
-  config = processed;
+  const config = postProcessConfig(picked);
+  const migrated = config.groups !== picked.groups || config.designer !== picked.designer;
 
-  // 收敛/兼容改写了配置：立即落盘，避免下次启动又要在磁盘与缓存之间做取舍
-  if (migrated) {
+  // 两种需要落盘的情况，合并为一次写入：
+  //   · 采用了较新的热备份（上次可能在防抖窗口内退出）→ 回写磁盘让两份收敛
+  //   · 收敛/兼容改写了配置 → 立即落盘，避免下次启动又要在磁盘与缓存间取舍
+  if (cachedNewer || migrated) {
     try {
-      await saveConfig(config);
-      persisted = true;
+      // saveConfig 只写磁盘；这里用同一个时间戳同步热备份，保持两份一致
+      writeCacheRaw(await saveConfig(config));
+      return config;
     } catch (e) {
-      console.warn("保存迁移后的配置失败", e);
+      console.warn("保存配置失败，本次运行使用内存中的配置", e);
     }
   }
   // 未落盘时让缓存镜像当前配置，但必须沿用原时间戳（writeCacheRaw 而非
   // writeConfigCache）：给缓存重新打戳会让它凭空「变新」，导致用户手改
   // shortcuts.json 后，下次启动因缓存更新而丢弃磁盘上的修改。
-  if (!persisted) writeCacheRaw(config);
+  writeCacheRaw(config);
   return config;
 }
 
-/** 原子保存配置（磁盘 + 热备份同步更新，两处共用同一时间戳）。 */
-export async function saveConfig(config: AppConfig): Promise<void> {
+/**
+ * 原子保存配置到磁盘。
+ *
+ * 不在此处写热备份：调用方（scheduleSave）在改动发生时就已同步写入了
+ * 更新的缓存。若这里用 `await` 之前的旧快照回写，保存期间产生的新改动
+ * 会被旧内容覆盖，恰好破坏热备份要保护的「防抖窗口内退出」场景。
+ *
+ * 返回带时间戳的实际写入内容，供确实需要同步缓存与磁盘的调用方使用。
+ */
+export async function saveConfig(config: AppConfig): Promise<AppConfig> {
   const stamped: AppConfig = { ...config, version: CONFIG_VERSION, savedAt: nextStamp() };
   await invoke("save_config", { content: JSON.stringify(stamped, null, 2) });
-  writeCacheRaw(stamped);
+  return stamped;
 }
 
 /** 导出配置到用户选择的位置。 */

@@ -144,11 +144,26 @@ describe("normalizeConfig", () => {
     const multi: ShortcutButton = {
       ...button("m1", "超级"),
       kind: "multi",
+      // 超级按钮的 accent 会被强制收敛为 rainbow（见下一条用例），
+      // 这里先给成合规值，才能验证「无改动时保持引用」
+      accent: "rainbow",
       target: "",
       items: [{ kind: "url", target: "https://a.example/", args: [] }],
     };
     const out = normalizeConfig(configOf([group("g1", [multi], 2)]));
     expect(out.groups[0]!.buttons[0]).toBe(multi);
+  });
+
+  it("超级按钮的 accent 被强制收敛为 rainbow", () => {
+    const multi: ShortcutButton = {
+      ...button("m1", "超级"),
+      kind: "multi",
+      accent: "blue",
+      target: "",
+      items: [{ kind: "url", target: "https://a.example/", args: [] }],
+    };
+    const out = normalizeConfig(configOf([group("g1", [multi], 2)]));
+    expect(out.groups[0]!.buttons[0]!.accent).toBe("rainbow");
   });
 
   it("启动参数超量时截断到 MAX_ARGS", () => {

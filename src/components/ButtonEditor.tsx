@@ -25,6 +25,7 @@ import {
 } from "./SuperItemsEditor";
 import { probeTarget, launchTarget } from "../lib/ipc";
 import { parseArgs, formatArgs, validateLaunchArgs, validateTarget } from "../lib/args";
+import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useConfigStore } from "../store/configStore";
 
 interface Props {
@@ -107,7 +108,9 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
       label !== base.label ||
       kind !== base.kind ||
       target !== base.target ||
-      argsText !== formatArgs(base.args ?? []) ||
+      // 比较解析结果而非原始文本：`--x  --y` 改成 `--x --y` 得到相同的参数，
+      // 不该被判定为「有未保存修改」而多弹一次放弃确认框
+      parseArgs(argsText).join("\u0001") !== (base.args ?? []).join("\u0001") ||
       workDir !== (base.workDir ?? "") ||
       accent !== base.accent ||
       note !== (base.note ?? "") ||
@@ -259,19 +262,26 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     if (picked) touchTarget(picked);
   };
 
-  /** 超级按钮：为某一行目标弹出对应的目录/文件/程序选择框 */
-  const handlePickItem = async (index: number) => {
-    const it = items[index];
+  /**
+   * 超级按钮：为某一行目标弹出对应的目录/文件/程序选择框。
+   * 用 uid 而非行号定位：原生对话框打开期间用户仍可增删行，索引会错位，
+   * 从而导致选中的路径被写进别的行。
+   */
+  const handlePickItem = async (uid: string) => {
+    const it = items.find((p) => p.uid === uid);
     if (!it) return;
     const picked = await pickPath(it.kind);
     if (picked) {
-      editItems((prev) => prev.map((p, idx) => (idx === index ? { ...p, target: picked } : p)));
+      editItems((prev) => prev.map((p) => (p.uid === uid ? { ...p, target: picked } : p)));
     }
   };
 
   const probeSeqRef = useRef(0);
 
   const handleProbe = async () => {
+    // 「校验」按钮只在单目标模式下渲染，multi 时不会有入口；
+    // 这里再显式挡一次，同时把 kind 收窄成 SingleKind
+    if (isMultiMode) return;
     const seq = ++probeSeqRef.current;
     setProbing(true);
     try {
@@ -350,6 +360,10 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     if (ok) onClose();
   }, [dirty, onClose]);
 
+  // 把焦点圈在抽屉内：aria-modal 只是语义标注，浏览器不会因此阻止 Tab
+  // 跑到背后的工具栏与搜索框。抽屉常驻打开，active 恒为 true。
+  const trapRef = useFocusTrap<HTMLElement>(true);
+
   // Escape 关闭抽屉：必须走 requestClose 保留二次确认。
   // 多个对话框同时存在时用 escStack 仲裁，只有最上层响应 Escape，
   // 否则会连「关于」对话框一起关掉（stopPropagation 对同 target 无效）。
@@ -374,6 +388,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
     <>
       <div className="drawer-backdrop" onClick={() => void requestClose()} />
       <aside
+        ref={trapRef}
         className="drawer"
         role="dialog"
         aria-modal="true"
@@ -499,7 +514,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
             <SuperItemsEditor
               items={items}
               onChange={editItems}
-              onPickItem={(i) => void handlePickItem(i)}
+              onPickItem={(uid) => void handlePickItem(uid)}
               gapMs={launchGapMs}
               onGapChange={(n) => {
                 setLaunchGapMs(n);

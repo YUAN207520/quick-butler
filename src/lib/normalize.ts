@@ -145,6 +145,11 @@ export function normalizeConfig(config: AppConfig): AppConfig {
       if (label !== normalized.label || note !== normalized.note) {
         normalized = { ...normalized, label, note };
       }
+      // 超级按钮的配色是固定语义（九彩代表「一次打开多个」），
+      // 用户不可更改。导入的文件或旧配置可能写成别的值，在此强制收敛。
+      if (normalized.kind === "multi" && normalized.accent !== "rainbow") {
+        normalized = { ...normalized, accent: "rainbow" };
+      }
       if (normalized !== button) {
         groupChanged = true;
         changed = true;
