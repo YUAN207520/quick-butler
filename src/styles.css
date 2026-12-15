@@ -1714,6 +1714,42 @@ textarea {
   margin-top: 1px;
 }
 
+/* 文本占满剩余宽度；min-width:0 让长路径能够正常换行而不是撑破提示框 */
+.toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 提示内的操作按钮（如启动失败后的「去编辑」）。
+   文字提示本身不换行不截断，按钮始终贴右且不参与压缩 */
+.toast-action {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: 6px;
+  padding: 3px 9px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.85;
+  transition:
+    opacity 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.toast-action:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.toast-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
 /* ============ 滚动条 ============ */
 ::-webkit-scrollbar {
   width: 10px;

@@ -4,7 +4,7 @@ import { AppShell, type NewButtonTarget } from "./components/AppShell";
 import { ToastStack, useToasts } from "./components/Toasts";
 import { ConfirmDialog, confirmDialog } from "./components/ConfirmDialog";
 import { ContextMenuHost } from "./components/ContextMenu";
-import { useConfigStore } from "./store/configStore";
+import { useConfigStore, useEditStore } from "./store/configStore";
 import { launchMultiTargets, launchTarget, showMainWindow } from "./lib/ipc";
 import { exportConfigTo, importConfigFrom } from "./lib/persist";
 
@@ -17,6 +17,14 @@ export default function App() {
   const [newButtonGroup, setNewButtonGroup] = useState<NewButtonTarget | null>(null);
   // 正在启动中的按钮 id：提交后到返回前忽略重复点击（用 ref 避免触发重渲染）
   const launchingRef = useRef<Set<string>>(new Set());
+
+  // 启动失败时引导用户去修按钮：非编辑模式下没有任何入口能直接改配置，
+  // 只能手动进编辑模式再找到它。这里把「进入编辑模式 + 打开该按钮」合成一步。
+  // 不自动弹出：失败可能只是网络盘未挂载等临时原因，此时弹编辑器会打扰用户。
+  const gotoEdit = useCallback((groupId: string, buttonId: string) => {
+    useEditStore.getState().setEditing(true);
+    useEditStore.getState().openButtonEditor(groupId, buttonId);
+  }, []);
 
   useEffect(() => {
     void init();
@@ -46,17 +54,20 @@ export default function App() {
   }, []);
 
   const handleLaunch = useCallback(
-    async (_groupId: string, button: ShortcutButton) => {
+    async (groupId: string, button: ShortcutButton) => {
       // 启动网络盘上的程序可能耗时数秒，期间用户容易以为没反应而重复点击；
       // 同一按钮在飞行中直接忽略后续点击，避免重复启动（对 .bat 之类有副作用的程序尤其重要）
       if (launchingRef.current.has(button.id)) return;
       launchingRef.current.add(button.id);
+      // 失败提示统一带「去编辑」入口：非编辑模式下用户没有别的方式直接修这个按钮
+      const failWithEdit = (msg: string) =>
+        error(msg, { label: "去编辑", onClick: () => gotoEdit(groupId, button.id) });
       try {
         // 超级按钮：逐个打开成员目标，任一失败都汇报，不因一个失败中断其余
         if (button.kind === "multi") {
           const valid = button.items.filter((it) => it.target.trim());
           if (valid.length === 0) {
-            error(`「${button.label}」还没有配置任何目标，请进入编辑模式添加`);
+            failWithEdit(`「${button.label}」还没有配置任何目标，请进入编辑模式添加`);
             return;
           }
           const results = await launchMultiTargets(valid, button.launchGapMs ?? 0);
@@ -66,16 +77,16 @@ export default function App() {
           if (failed.length === 0) {
             success(`「${button.label}」已打开 ${valid.length} 个目标`);
           } else if (failed.length === valid.length) {
-            error(`「${button.label}」全部打开失败：${firstError}`);
+            failWithEdit(`「${button.label}」全部打开失败：${firstError}`);
           } else {
-            error(
+            failWithEdit(
               `「${button.label}」${valid.length - failed.length} 个成功，${failed.length} 个失败：${firstError}`,
             );
           }
           return;
         }
         if (!button.target.trim()) {
-          error(`「${button.label}」还没有配置目标，请进入编辑模式设置`);
+          failWithEdit(`「${button.label}」还没有配置目标，请进入编辑模式设置`);
           return;
         }
         const res = await launchTarget({
@@ -84,12 +95,13 @@ export default function App() {
           args: button.args,
           workDir: button.workDir,
         });
-        (res.ok ? success : error)(res.message);
+        if (res.ok) success(res.message);
+        else failWithEdit(res.message);
       } finally {
         launchingRef.current.delete(button.id);
       }
     },
-    [success, error],
+    [success, error, gotoEdit],
   );
 
   const handleDelete = useCallback(
