@@ -116,8 +116,19 @@ export default function App() {
 
   const handleImport = useCallback(async () => {
     try {
+      // 先选文件并解析校验：文件格式不对时在校验阶段就会抛错，
+      // 此时尚未覆盖任何配置，不必打扰用户确认。
       const imported = await importConfigFrom();
       if (!imported) return;
+
+      // 导入会整体替换当前配置且无法撤销，必须二次确认。
+      // 删除单个按钮都要确认，覆盖全部按钮更不能静默执行。
+      const ok = await confirmDialog(
+        "确定导入并覆盖当前配置？",
+        "当前所有分组与按钮会被导入文件中的配置替换，此操作无法撤销。如担心丢失，建议先导出一份备份。",
+      );
+      if (!ok) return;
+
       setConfig(imported);
       success("配置导入成功");
     } catch (e) {
