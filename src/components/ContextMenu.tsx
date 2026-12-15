@@ -56,6 +56,9 @@ export function ContextMenuHost() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") hide();
     };
+    // 记录打开前的焦点元素：菜单关闭（Escape / 点外部 / 选中）后要还回去，
+    // 否则焦点落到 body，键盘用户失去当前位置
+    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     window.addEventListener("mousedown", close);
     window.addEventListener("blur", close);
     window.addEventListener("keydown", onKey);
@@ -67,6 +70,8 @@ export function ContextMenuHost() {
       window.removeEventListener("blur", close);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", close);
+      // 元素可能已随列表更新被移除，先确认它还在文档里
+      if (prevFocus && document.contains(prevFocus)) prevFocus.focus();
     };
   }, [open, hide]);
 

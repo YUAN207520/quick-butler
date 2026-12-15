@@ -10,6 +10,7 @@ import {
 } from "../lib/update";
 import { launchTarget } from "../lib/ipc";
 import { isTopEscOwner, pushEscOwner, removeEscOwner } from "../lib/escStack";
+import { useFocusTrap } from "../hooks/useFocusTrap";
 import { isConfirmOpen, confirmDialog } from "./ConfirmDialog";
 
 /**
@@ -163,6 +164,8 @@ export function AboutDialog({
     };
   }, []);
 
+  const trapRef = useFocusTrap<HTMLDivElement>(true);
+
   useEffect(() => {
     // 与 ButtonEditor 共存时只让最上层响应 Escape；
     // 确认框（如关闭前保存失败的提示）压在关于框之上时也不能一起关掉
@@ -183,6 +186,7 @@ export function AboutDialog({
     <>
       <div className="confirm-backdrop" onClick={requestClose} />
       <div
+        ref={trapRef}
         className="confirm-dialog about-dialog"
         role="dialog"
         aria-modal="true"
