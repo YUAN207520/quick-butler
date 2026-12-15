@@ -271,6 +271,7 @@ export const useConfigStore = create<ConfigState>()(
             workDir: src.workDir,
             // 超级按钮的成员需深拷贝，避免剪贴板与源按钮共享同一 items 数组
             items: src.items.map((it) => ({ ...it, args: [...it.args] })),
+            launchGapMs: src.launchGapMs,
             accent: src.accent,
             note: src.note,
           };

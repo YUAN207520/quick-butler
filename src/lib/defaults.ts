@@ -13,6 +13,7 @@ const superButton = (
   target: "",
   args: [],
   items: items.map((it) => ({ kind: it.kind, target: it.target, args: [] })),
+  launchGapMs: 0,
   accent: "rainbow",
 });
 

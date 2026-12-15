@@ -18,6 +18,7 @@ const button = (id: string, label = id): ShortcutButton => ({
   target: "https://example.com/",
   args: [],
   items: [],
+  launchGapMs: 0,
   accent: "default",
 });
 

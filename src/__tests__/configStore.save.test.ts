@@ -60,6 +60,7 @@ const triggerChange = (label: string) => {
     target: "https://example.com/",
     args: [],
     items: [],
+    launchGapMs: 0,
     accent: "default",
   });
   const buttonId = state().config.groups[0]!.buttons[0]!.id;

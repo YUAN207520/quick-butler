@@ -45,6 +45,7 @@ const emptyButton = (): Omit<ShortcutButton, "id"> => ({
   target: "",
   args: [],
   items: [],
+  launchGapMs: 0,
   accent: "default",
 });
 
@@ -61,6 +62,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
   const [accent, setAccent] = useState<Accent>(button?.accent ?? "default");
   const [note, setNote] = useState(button?.note ?? "");
   const [items, setItems] = useState<ItemDraft[]>(() => (button?.items ?? []).map(toDraft));
+  const [launchGapMs, setLaunchGapMs] = useState(button?.launchGapMs ?? 0);
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<{ ok: boolean; message: string } | null>(null);
 
@@ -109,10 +111,11 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
       workDir !== (base.workDir ?? "") ||
       accent !== base.accent ||
       note !== (base.note ?? "") ||
+      launchGapMs !== (base.launchGapMs ?? 0) ||
       baseItems.length !== curItems.length ||
       baseItems.some((v, i) => v !== curItems[i])
     );
-  }, [label, kind, target, argsText, workDir, accent, note, items, button]);
+  }, [label, kind, target, argsText, workDir, accent, note, launchGapMs, items, button]);
 
   // 目标或类型变化后清掉旧的校验结果：probe 只对产生它的目标有效
   const touchTarget = (v: string) => {
@@ -151,6 +154,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
           // 只保留已填写目标的行：空行留在配置里会让悬浮提示的计数
           // 与编辑器行数对不上，用户会以为成员丢了
           items: items.filter((it) => it.target.trim()).map(fromDraft),
+          launchGapMs,
           accent: "rainbow",
           note: note.trim() || undefined,
         }
@@ -161,6 +165,7 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
           args: kind === "app" ? parseArgs(argsText) : [],
           workDir: kind === "app" ? workDir.trim() || undefined : undefined,
           items: [],
+          launchGapMs: 0,
           accent,
           note: note.trim() || undefined,
         };
@@ -495,6 +500,11 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
               items={items}
               onChange={editItems}
               onPickItem={(i) => void handlePickItem(i)}
+              gapMs={launchGapMs}
+              onGapChange={(n) => {
+                setLaunchGapMs(n);
+                setProbe(null);
+              }}
             />
           )}
 

@@ -68,6 +68,11 @@ export const MAX_WORK_DIR_LEN = 1024;
  *  在启动时被系统拒绝（命令行长度上限），属于「保存成功、点击才报错」。 */
 export const MAX_TARGET_LEN = 2048;
 
+/** 超级按钮各成员之间的启动间隔（毫秒）上限。
+ *  同时启动多个程序会互相抢 IO 与 CPU，允许按序错开。
+ *  上限 60 秒：再多就不如手动点了。 */
+export const MAX_MULTI_GAP_MS = 60000;
+
 /** 超级按钮的单个成员目标 */
 export const multiItemSchema = z.object({
   kind: singleKindSchema,
@@ -88,6 +93,8 @@ export const buttonSchema = z.object({
   workDir: z.string().optional(),
   /** 超级按钮（kind=multi）的目标列表；其他类型忽略此字段 */
   items: z.array(multiItemSchema).default([]),
+  /** 超级按钮各成员之间的启动间隔（毫秒）；0 或省略表示并发启动 */
+  launchGapMs: z.number().int().nonnegative().default(0),
   accent: accentSchema.default("default"),
   note: z.string().optional(),
   /** 删除按钮后原位保留的空白占位：占据格子但不算真实按钮（计数时排除），
@@ -111,6 +118,7 @@ export const createPlaceholder = (id: string): ShortcutButton => ({
   target: "",
   args: [],
   items: [],
+  launchGapMs: 0,
   accent: "default",
   placeholder: true,
 });

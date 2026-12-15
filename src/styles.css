@@ -1298,6 +1298,26 @@ textarea {
   align-self: flex-start;
 }
 
+/* 启动间隔输入行：宽度收窄，避免数字框撑满整个抽屉 */
+.multi-gap {
+  margin-top: 10px;
+}
+
+.multi-gap-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.multi-gap-row .input {
+  width: 110px;
+  flex: 0 0 auto;
+}
+
+.multi-gap-row .field-hint {
+  margin: 0;
+}
+
 /* 抽屉底部 */
 .drawer-footer {
   flex: 0 0 auto;

@@ -8,6 +8,7 @@ import {
   MAX_BUTTON_NOTE_LEN,
   MAX_DESIGNER_LEN,
   MAX_GROUP_TITLE_LEN,
+  MAX_MULTI_GAP_MS,
   MAX_MULTI_ITEMS,
   MAX_TARGET_LEN,
   MAX_WORK_DIR_LEN,
@@ -26,6 +27,7 @@ const button = (id: string, label = id): ShortcutButton => ({
   target: "https://example.com/",
   args: [],
   items: [],
+  launchGapMs: 0,
   accent: "default",
 });
 
@@ -269,5 +271,23 @@ describe("文本字段收敛（避免整份配置被丢弃）", () => {
   it("文本字段均已合法时保持原对象引用", () => {
     const input = configOf([{ ...group("g1", [button("a", "标签")], 2), title: "分组" }]);
     expect(normalizeConfig(input)).toBe(input);
+  });
+
+  it("启动间隔被钳制到 0~MAX_MULTI_GAP_MS 之间", () => {
+    const tooBig: ShortcutButton = {
+      ...button("m1", "超级"),
+      kind: "multi",
+      target: "",
+      items: [{ kind: "url", target: "https://a.example/", args: [] }],
+      launchGapMs: MAX_MULTI_GAP_MS + 100000,
+    };
+    expect(
+      normalizeConfig(configOf([group("g1", [tooBig], 2)])).groups[0]!.buttons[0]!.launchGapMs,
+    ).toBe(MAX_MULTI_GAP_MS);
+
+    const negative: ShortcutButton = { ...tooBig, id: "m2", launchGapMs: -500 };
+    expect(
+      normalizeConfig(configOf([group("g1", [negative], 2)])).groups[0]!.buttons[0]!.launchGapMs,
+    ).toBe(0);
   });
 });

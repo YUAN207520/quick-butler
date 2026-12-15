@@ -5,7 +5,7 @@ import { ToastStack, useToasts } from "./components/Toasts";
 import { ConfirmDialog, confirmDialog } from "./components/ConfirmDialog";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { useConfigStore } from "./store/configStore";
-import { launchTarget, showMainWindow } from "./lib/ipc";
+import { launchMultiTargets, launchTarget, showMainWindow } from "./lib/ipc";
 import { exportConfigTo, importConfigFrom } from "./lib/persist";
 
 export default function App() {
@@ -59,16 +59,7 @@ export default function App() {
             error(`「${button.label}」还没有配置任何目标，请进入编辑模式添加`);
             return;
           }
-          const results = await Promise.all(
-            valid.map((it) =>
-              launchTarget({
-                kind: it.kind,
-                target: it.target,
-                args: it.args,
-                workDir: it.workDir,
-              }),
-            ),
-          );
+          const results = await launchMultiTargets(valid, button.launchGapMs ?? 0);
           const failed = results.filter((r) => !r.ok);
           // failed 非空时才取首条消息，避免索引可能为空
           const firstError = failed[0]?.message ?? "未知错误";

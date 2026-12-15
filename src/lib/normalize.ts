@@ -5,6 +5,7 @@ import {
   MAX_BUTTON_NOTE_LEN,
   MAX_DESIGNER_LEN,
   MAX_GROUP_TITLE_LEN,
+  MAX_MULTI_GAP_MS,
   MAX_MULTI_ITEMS,
   isPlaceholder,
   type AppConfig,
@@ -92,6 +93,12 @@ export function normalizeConfig(config: AppConfig): AppConfig {
         button.items.length > MAX_MULTI_ITEMS
           ? { ...button, items: button.items.slice(0, MAX_MULTI_ITEMS) }
           : button;
+      // 启动间隔钳到合法范围：导入的配置可能给出负数或极大值，
+      // 前者会让 setTimeout 立即触发（等于并发），后者会让按钮像卡死。
+      const gap = Math.min(MAX_MULTI_GAP_MS, Math.max(0, Math.round(normalized.launchGapMs ?? 0)));
+      if (gap !== normalized.launchGapMs) {
+        normalized = { ...normalized, launchGapMs: gap };
+      }
       // 启动参数/工作目录超限会让后端在启动时直接拒绝，界面却显示「已保存」。
       // 外部导入的配置可能远超上限，与成员数一样在此兜底收敛。
       const args = clampArgsForLaunch(normalized.args);

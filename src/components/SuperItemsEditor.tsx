@@ -1,4 +1,5 @@
 import {
+  MAX_MULTI_GAP_MS,
   MAX_MULTI_ITEMS,
   TARGET_KIND_LABEL,
   type MultiItem,
@@ -57,10 +58,13 @@ interface Props {
   onChange: (updater: (prev: ItemDraft[]) => ItemDraft[]) => void;
   /** 为某一行弹出与类型匹配的选择框 */
   onPickItem: (index: number) => void;
+  /** 成员之间的启动间隔（毫秒），0 表示同时启动 */
+  gapMs: number;
+  onGapChange: (gapMs: number) => void;
 }
 
 /** 超级按钮的成员目标编辑器：每行可独立选择类型、目标、启动参数。 */
-export function SuperItemsEditor({ items, onChange, onPickItem }: Props) {
+export function SuperItemsEditor({ items, onChange, onPickItem, gapMs, onGapChange }: Props) {
   const updateAt = (index: number, patch: Partial<ItemDraft>) =>
     onChange((prev) => prev.map((p, idx) => (idx === index ? { ...p, ...patch } : p)));
 
@@ -145,6 +149,29 @@ export function SuperItemsEditor({ items, onChange, onPickItem }: Props) {
         <IconPlus size={12} />
         {items.length >= MAX_MULTI_ITEMS ? `已达上限（${MAX_MULTI_ITEMS} 个）` : "添加一个目标"}
       </button>
+
+      {/* 启动间隔：同时拉起多个程序会互相抢 IO，按序错开更稳 */}
+      <label className="field multi-gap">
+        <span className="field-label">启动间隔（毫秒）</span>
+        <div className="multi-gap-row">
+          <input
+            className="input"
+            type="number"
+            min={0}
+            max={MAX_MULTI_GAP_MS}
+            step={500}
+            value={gapMs}
+            onChange={(e) => {
+              const n = Number.parseInt(e.target.value, 10);
+              // 输入框清空时按 0 处理，避免保存出 NaN 让 zod 拒绝整份配置
+              onGapChange(Number.isFinite(n) ? Math.min(MAX_MULTI_GAP_MS, Math.max(0, n)) : 0);
+            }}
+          />
+          <span className="field-hint">
+            {gapMs > 0 ? `按顺序启动，每个间隔 ${gapMs} 毫秒` : "0 表示同时启动（默认）"}
+          </span>
+        </div>
+      </label>
     </div>
   );
 }

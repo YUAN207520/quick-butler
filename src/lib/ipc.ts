@@ -32,6 +32,27 @@ export async function probeTarget(req: LaunchRequest): Promise<LaunchResult> {
   }
 }
 
+/**
+ * 依次启动超级按钮的多个目标。
+ * gapMs 为 0 时全部并发（保持原有行为）；大于 0 时按间隔错开，
+ * 避免多个程序同时抢磁盘 IO 与应用启动资源。
+ * 结果数组与传入顺序严格对应，便于调用方按索引汇报失败。
+ */
+export async function launchMultiTargets(
+  requests: LaunchRequest[],
+  gapMs: number,
+): Promise<LaunchResult[]> {
+  if (requests.length === 0) return [];
+  if (gapMs <= 0) return Promise.all(requests.map((req) => launchTarget(req)));
+
+  const results: LaunchResult[] = [];
+  for (let i = 0; i < requests.length; i += 1) {
+    if (i > 0) await new Promise((resolve) => setTimeout(resolve, gapMs));
+    results.push(await launchTarget(requests[i]!));
+  }
+  return results;
+}
+
 /** 查询是否已开启开机自启动。 */
 export async function getAutostart(): Promise<boolean> {
   try {
