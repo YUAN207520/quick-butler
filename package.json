@@ -1,7 +1,7 @@
 {
   "name": "quick-butler",
   "private": true,
-  "version": "1.0.8",
+  "version": "1.0.9",
   "type": "module",
   "description": "快捷管家 · 超级快捷键合集 — 一键跳转网页 / 本地路径 / 电脑应用",
   "license": "MIT",

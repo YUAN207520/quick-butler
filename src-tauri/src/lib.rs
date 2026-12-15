@@ -802,9 +802,14 @@ async fn open_app_folder() -> LaunchResult {
 }
 
 /// 首帧渲染完成后由前端调用，显示主窗口，避免启动时看到空白或闪烁。
+///
+/// 必须同时 unminimize：从更新安装器重启时，新进程的窗口可能带着
+/// 最小化状态启动，此时只 show() 不会还原——窗口会一直缩在任务栏，
+/// 用户看到的现象就是「更新完了却没重启」。
 #[tauri::command]
 fn show_main_window<R: Runtime>(app: AppHandle<R>) {
     if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -974,8 +979,9 @@ pub fn run() {
         // 避免多个进程同时写 shortcuts.json 互相覆盖。
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
+                // 先 unminimize 再 show：反过来在最小化状态下不会真正还原
                 let _ = win.unminimize();
+                let _ = win.show();
                 let _ = win.set_focus();
             }
         }))
@@ -992,7 +998,12 @@ pub fn run() {
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(3));
                 if let Some(win) = handle.get_webview_window("main") {
-                    if !win.is_visible().unwrap_or(true) {
+                    // 最小化的窗口 is_visible() 也是 true，两条都要查：
+                    // 前者是前端加载失败的兜底，后者是更新重启时残留的最小化状态
+                    let hidden = !win.is_visible().unwrap_or(true);
+                    let minimized = win.is_minimized().unwrap_or(false);
+                    if hidden || minimized {
+                        let _ = win.unminimize();
                         let _ = win.show();
                     }
                 }
