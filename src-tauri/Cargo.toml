@@ -1,6 +1,6 @@
 [package]
 name = "quick-butler"
-version = "1.0.11"
+version = "1.0.12"
 description = "快捷管家 · 超级快捷键合集"
 authors = ["Zheng Zhongping"]
 edition = "2021"

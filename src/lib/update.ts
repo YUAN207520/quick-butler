@@ -303,6 +303,15 @@ async function checkRemoteVersion(timeoutMs: number): Promise<UpdateInfo | null>
 }
 
 /**
+ * 安装阶段是否已开始。
+ *
+ * 插件的 close() 会连同后端已下载的字节一起释放。下载阶段关闭是用户
+ * 主动中断、符合预期；但下载完成、安装器正在被拉起时再 close，那些
+ * 字节正是安装器要用的，会把在途安装弄断。用这个标记把两种时机分开。
+ */
+let installPhaseStarted = false;
+
+/**
  * 下载并安装更新。
  * Windows 上插件会在安装器成功启动后自行退出当前应用，安装完成后
  * 不会自动重启——本函数因此不会正常返回，调用方只需处理下载阶段的
@@ -311,39 +320,54 @@ async function checkRemoteVersion(timeoutMs: number): Promise<UpdateInfo | null>
 export async function downloadAndInstall(onProgress: DownloadProgress): Promise<void> {
   const update = pendingUpdate;
   if (!update) throw new Error("没有可用的更新，请重新检查");
+  installPhaseStarted = false;
   let received = 0;
   let total = 0;
-  await update.downloadAndInstall(
-    (event) => {
-      switch (event.event) {
-        case "Started":
-          total = event.data.contentLength ?? 0;
-          onProgress(0, total);
-          break;
-        case "Progress":
-          received += event.data.chunkLength;
-          onProgress(received, total);
-          break;
-        case "Finished":
-          onProgress(total, total);
-          break;
-      }
-    },
-    {
-      // 安装完成后不自动拉起新版本：由用户自行打开应用。
-      // 安装器同样移除了完成页的「运行」选项，两条路径都不主动启动应用。
-      restartAfterInstall: false,
-      // Rust 侧构造的句柄不带总超时（插件固定为 None），下载 2MB 安装包
-      // 若卡在停滞连接上会一直转圈；5 分钟足够慢网，也能兜住死连接。
-      timeout: 300_000,
-    },
-  );
-  // 安装完成后句柄失效，避免再次 close 抛错
-  pendingUpdate = null;
+  try {
+    await update.downloadAndInstall(
+      (event) => {
+        switch (event.event) {
+          case "Started":
+            total = event.data.contentLength ?? 0;
+            onProgress(0, total);
+            break;
+          case "Progress":
+            received += event.data.chunkLength;
+            onProgress(received, total);
+            break;
+          case "Finished":
+            // 下载收尾即进入安装阶段：此后不能再释放后端已下载的字节
+            installPhaseStarted = true;
+            onProgress(total, total);
+            break;
+        }
+      },
+      {
+        // 安装完成后不自动拉起新版本：由用户自行打开应用。
+        // 安装器同样移除了完成页的「运行」选项，两条路径都不主动启动应用。
+        restartAfterInstall: false,
+        // Rust 侧构造的句柄不带总超时（插件固定为 None），下载 2MB 安装包
+        // 若卡在停滞连接上会一直转圈；5 分钟足够慢网，也能兜住死连接。
+        timeout: 300_000,
+      },
+    );
+    // 能走到这里说明安装器没有接管进程（正常情况下 Windows 上
+    // 插件拉起安装器后进程就退出了）。句柄已失效，安装阶段也随之结束：
+    // 不重置的话，后续每次 dispose 都会被这段标记拦住，句柄再也回收不了。
+    pendingUpdate = null;
+    installPhaseStarted = false;
+  } catch (e) {
+    // 安装失败后可以正常释放句柄，也要让后续检查重新可用
+    installPhaseStarted = false;
+    throw e;
+  }
 }
 
 /** 释放最近一次检查拿到的原生 Update 句柄（含已下载的临时文件） */
 export async function disposeNativeUpdate(): Promise<void> {
+  // 安装器正拿着这些字节运行，close() 会把它弄断。
+  // 安装器启动后进程随即退出，资源交给系统回收。
+  if (installPhaseStarted) return;
   const pending = pendingUpdate;
   pendingUpdate = null;
   if (!pending) return;
