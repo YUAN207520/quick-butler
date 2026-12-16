@@ -162,3 +162,57 @@ describe("importConfigFrom 后处理管线", () => {
     vi.doUnmock("@tauri-apps/plugin-dialog");
   });
 });
+
+describe("磁盘配置缺少 savedAt 时以磁盘为准", () => {
+  /**
+   * 旧版本写的文件、或用户手工编辑后删掉了 savedAt：若按 0 参与比较，
+   * 任何缓存都会"更新"，用户在磁盘上手改的内容会被上一个进程的缓存冲掉。
+   */
+  it("磁盘无 savedAt 时不被缓存覆盖", async () => {
+    const diskNoStamp = { ...createDefaultConfig(), designer: "手改内容" };
+    delete (diskNoStamp as { savedAt?: number }).savedAt;
+    storage.set(
+      CACHE_KEY,
+      JSON.stringify({ ...createDefaultConfig(), designer: "旧缓存", savedAt: 99999 }),
+    );
+    invokeMock.mockResolvedValueOnce(JSON.stringify(diskNoStamp));
+
+    const config = await persist.loadConfig();
+
+    expect(config.designer).toBe("手改内容");
+  });
+});
+
+describe("损坏配置留档", () => {
+  const CORRUPT_KEY = "quick-butler:corrupt-config";
+
+  /**
+   * 磁盘 JSON 校验失败后，加载流程会用缓存/默认配置回写磁盘，
+   * 原文件就此消失。必须先留一份现场，否则用户的配置彻底找不回。
+   */
+  it("schema 校验失败的原文会被保留", async () => {
+    const bad = JSON.stringify({ version: 1, designer: 42, groups: "not-an-array" });
+    invokeMock.mockResolvedValueOnce(bad);
+
+    await persist.loadConfig();
+
+    expect(storage.get(CORRUPT_KEY)).toBe(bad);
+  });
+
+  it("JSON 语法错误的原文也会被保留", async () => {
+    const broken = '{ "version": 1, "groups": [';
+    invokeMock.mockResolvedValueOnce(broken);
+
+    await persist.loadConfig();
+
+    expect(storage.get(CORRUPT_KEY)).toBe(broken);
+  });
+
+  it("配置正常时不写入留档", async () => {
+    invokeMock.mockResolvedValueOnce(JSON.stringify(makeConfig("正常", 1000)));
+
+    await persist.loadConfig();
+
+    expect(storage.has(CORRUPT_KEY)).toBe(false);
+  });
+});

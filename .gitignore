@@ -20,6 +20,10 @@ Thumbs.db
 # 临时文件
 *.tmp
 
+# 本地环境变量（可能含 token，不进仓库）
+.env
+.env.*
+
 # 更新签名私钥：只存 GitHub Secrets，并在本机放在仓库目录之外
 # （默认位置 %USERPROFILE%\.tauri-signing\quick-butler\）。
 # 这里保留规则作为双保险：万一有人误把密钥生成在仓库里也不会被提交。

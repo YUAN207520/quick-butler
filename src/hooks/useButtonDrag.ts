@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 export interface DragPayload {
   groupId: string;
@@ -106,6 +106,11 @@ export function useButtonDrag(
   const endDrag = useCallback(() => {
     commit({ payload: null, draggingId: null, dropTarget: null });
   }, []);
+
+  // 拖拽源组件在拖拽过程中卸载（列表重渲染、分组被移除）时 dragend 不会触发，
+  // 模块级快照会残留非空 payload。此后悬停任何格子都会 preventDefault 并高亮，
+  // 松手时还会用失效的 buttonId 去调用 onMove。卸载时兜底清空。
+  useEffect(() => endDrag, [endDrag]);
 
   return {
     startDrag,

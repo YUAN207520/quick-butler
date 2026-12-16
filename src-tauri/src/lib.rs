@@ -3,7 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WindowEvent};
@@ -336,11 +336,13 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
                     // 展开后再判断是否存在，否则 %USERPROFILE% 这类写法会被静默忽略
                     let expanded = expand(dir);
                     let wd = Path::new(&expanded);
-                    if wd.is_dir() {
-                        cmd.current_dir(wd);
+                    if !wd.is_dir() {
+                        // 静默忽略会让人以为工作目录已生效，启动后再排查很难定位
+                        return Err(format!("工作目录不存在或不是目录：{expanded}"));
                     }
+                    cmd.current_dir(wd);
                 }
-                cmd.spawn()
+                cmd.spawn().map_err(|e| e.to_string())
             })
             .await;
             match result {
@@ -381,9 +383,27 @@ async fn probe_target(req: LaunchRequest) -> LaunchResult {
             //     但它只占 1 个线程，且结束后自行退出，不会污染线程池
             let kind = req.kind;
             tauri::async_runtime::spawn_blocking(move || {
+                // 同时在跑的探测线程上限。断开的网络盘会让探测线程永久阻塞，
+                // 用户反复点「校验」时线程会一直累积；到上限就拒绝新探测，
+                // 超时返回本身就是给用户的提示。
+                const MAX_PROBE_THREADS: usize = 4;
+                static PROBING: AtomicUsize = AtomicUsize::new(0);
+
                 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+                if PROBING.load(Ordering::Relaxed) >= MAX_PROBE_THREADS {
+                    return err("前面还有路径校验未结束，请稍后再试");
+                }
+                PROBING.fetch_add(1, Ordering::Relaxed);
                 let (tx, rx) = std::sync::mpsc::channel::<LaunchResult>();
                 std::thread::spawn(move || {
+                    // 线程退出（正常或阻塞 IO 终于返回）时归还配额
+                    struct Slot;
+                    impl Drop for Slot {
+                        fn drop(&mut self) {
+                            PROBING.fetch_sub(1, Ordering::Relaxed);
+                        }
+                    }
+                    let slot = Slot;
                     let res = match kind {
                         TargetKind::Dir => match require_existing(&target) {
                             Ok(p) if p.is_dir() => ok("目录存在"),
@@ -407,6 +427,9 @@ async fn probe_target(req: LaunchRequest) -> LaunchResult {
                         TargetKind::Url => unreachable!(),
                     };
                     let _ = tx.send(res);
+                    // 显式释放：保证配额在发送结果后立刻归还，
+                    // 不依赖 slot 在本作用域末尾的隐式 drop
+                    drop(slot);
                 });
                 match rx.recv_timeout(PROBE_TIMEOUT) {
                     Ok(res) => res,

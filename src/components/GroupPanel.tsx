@@ -68,10 +68,17 @@ export const GroupPanel = memo(function GroupPanel({
     ) => {
       const ok = moveButton(from.groupId, from.buttonId, to.groupId, to.index);
       if (!ok) {
-        // 移动失败只可能是目标分组已满，提示应指向目标分组而非当前面板
+        // 失败有两种可能：目标分组已满，或拖拽源已失效（拖拽中途列表被重建）。
+        // 后者不是「满了」，报容量提示会误导用户。
         const targetGroup = useConfigStore
           .getState()
           .config.groups.find((g) => g.id === to.groupId);
+        const sourceExists = useConfigStore
+          .getState()
+          .config.groups.some(
+            (g) => g.id === from.groupId && g.buttons.some((b) => b.id === from.buttonId),
+          );
+        if (!sourceExists) return;
         const title = targetGroup?.title ?? group.title;
         const cap = targetGroup ? groupCapacity(targetGroup) : capacity;
         onNotify("error", `「${title}」已满（${cap} 个），无法移入`);

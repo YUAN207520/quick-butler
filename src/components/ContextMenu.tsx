@@ -38,6 +38,12 @@ export function ContextMenuHost() {
   const hide = useContextMenu((s) => s.hide);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
+  /**
+   * 选中菜单项时不还原焦点：被打开的抽屉自带 autoFocus，
+   * 而 React 在 commit 的 mutation 阶段就处理了它，早于本组件的
+   * passive effect cleanup，还原会把焦点从抽屉输入框抢回原位置。
+   */
+  const skipRestoreRef = useRef(false);
 
   useLayoutEffect(() => {
     if (!open || !ref.current) return;
@@ -70,8 +76,12 @@ export function ContextMenuHost() {
       window.removeEventListener("blur", close);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", close);
-      // 元素可能已随列表更新被移除，先确认它还在文档里
-      if (prevFocus && document.contains(prevFocus)) prevFocus.focus();
+      // 元素可能已随列表更新被移除，先确认它还在文档里；
+      // 选中菜单项时不还原（见 skipRestoreRef 的说明）
+      if (!skipRestoreRef.current && prevFocus && document.contains(prevFocus)) {
+        prevFocus.focus();
+      }
+      skipRestoreRef.current = false;
     };
   }, [open, hide]);
 
@@ -114,6 +124,8 @@ export function ContextMenuHost() {
           className={`context-menu-item${item.danger ? " danger" : ""}`}
           disabled={item.disabled}
           onClick={() => {
+            // 选中项可能打开新界面（如编辑抽屉），焦点交给它，不要退回原处
+            skipRestoreRef.current = true;
             hide();
             item.onSelect();
           }}

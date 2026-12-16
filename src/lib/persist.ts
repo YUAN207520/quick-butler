@@ -53,6 +53,24 @@ function postProcessConfig(input: AppConfig): AppConfig {
   return config;
 }
 
+/** 损坏配置现场（localStorage）。只留最近一份，避免无限增长。 */
+const CORRUPT_KEY = "quick-butler:corrupt-config";
+
+/**
+ * 保存一份无法解析的磁盘配置原文。
+ *
+ * 启动时若磁盘 JSON 损坏，加载流程会退回缓存或默认配置，随后把好数据写回
+ * 磁盘——原文件就此消失。用户手写的内容至少还能从这里找回一次。
+ * 每次覆盖，只留最近一份。
+ */
+function stashCorruptConfig(raw: string): void {
+  try {
+    localStorage.setItem(CORRUPT_KEY, raw);
+  } catch {
+    // 配额满等情况下放弃留档：不能因此影响启动
+  }
+}
+
 /**
  * 读取用户配置。优先级：磁盘文件与 localStorage 热备份中较新的一份。
  * 热备份能覆盖「在 400ms 防抖窗口内退出进程」导致磁盘尚未更新的情况。
@@ -60,20 +78,39 @@ function postProcessConfig(input: AppConfig): AppConfig {
 export async function loadConfig(): Promise<AppConfig> {
   const cached = readConfigCache();
   let disk: AppConfig | null = null;
+  // 磁盘内容存在但校验不通过：这是用户数据，不能一声不响地丢掉。
+  // 先留一份现场，用户或支持人员还能找回手写的内容。
+  let corruptRaw: string | null = null;
   try {
     const raw = await invoke<string | null>("load_config");
     if (raw) {
-      const parsed = appConfigSchema.safeParse(JSON.parse(raw));
-      if (parsed.success) disk = parsed.data;
-      else console.warn("配置校验失败，已忽略磁盘配置", parsed.error);
+      try {
+        const parsed = appConfigSchema.safeParse(JSON.parse(raw));
+        if (parsed.success) disk = parsed.data;
+        else {
+          corruptRaw = raw;
+          console.warn("配置校验失败，已忽略磁盘配置", parsed.error);
+        }
+      } catch (e) {
+        // JSON 语法错误：文件被改坏了，同样留一份现场
+        corruptRaw = raw;
+        console.warn("配置文件不是合法 JSON，已忽略", e);
+      }
     }
   } catch (e) {
     console.warn("读取配置失败，尝试使用本地缓存", e);
   }
+  if (corruptRaw) stashCorruptConfig(corruptRaw);
 
   // 先选出较新的一份，再做收敛：若在收敛前就落盘，会先写一份未收敛内容、
   // 收敛后又写一次，既多写一次盘又短暂把非法数据（超容量、重复 id）写进磁盘。
-  const cachedNewer = !!cached && !!disk && (cached.savedAt ?? 0) > (disk.savedAt ?? 0);
+  //
+  // 磁盘缺 savedAt（旧版本写的文件、或用户手工编辑后删掉了该字段）时，
+  // 不能按 0 比较：那会让任意缓存都"更新"，把用户刚改的磁盘内容覆盖掉。
+  // 这种情况以磁盘为准。
+  const diskHasStamp = typeof disk?.savedAt === "number";
+  const cachedNewer =
+    !!cached && !!disk && diskHasStamp && (cached.savedAt ?? 0) > (disk.savedAt ?? 0);
   const picked = cachedNewer ? cached : (disk ?? cached ?? createDefaultConfig());
 
   // 磁盘/缓存里的配置可能被手工改坏（按钮超出容量、id 重复），统一收敛；
