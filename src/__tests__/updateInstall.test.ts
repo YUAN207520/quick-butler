@@ -145,3 +145,77 @@ describe("安装阶段标记的复位", () => {
     expect(stub.close).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("安装阶段卡住时不锁死后续句柄", () => {
+  afterEach(() => {
+    stub.close.mockClear();
+    stub.downloadAndInstall.mockReset();
+    clearReleaseCache();
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * 异常环境下 downloadAndInstall 的 promise 可能既不 resolve 也不 reject
+   * （安装器没接管进程、但也没有明确失败）。此时全局布尔标记会一直为真。
+   *
+   * 若仍按「布尔量为真就一律不释放」处理，之后每次重新检查拿到的句柄
+   * 都无法回收，后台检查会一次漏一个，长期驻留下资源表持续增长。
+   * 改成按句柄身份判定后，只有那个在途句柄受保护，新句柄照常释放。
+   */
+  it("上一次安装卡住后，新检查拿到的句柄仍能释放", async () => {
+    mockReleases();
+    let downloaded: () => void = () => {};
+    const downloadDone = new Promise<void>((resolve) => {
+      downloaded = resolve;
+    });
+    stub.downloadAndInstall.mockImplementation(async (cb: (e: unknown) => void) => {
+      cb({ event: "Started", data: { contentLength: 100 } });
+      cb({ event: "Finished", data: {} });
+      downloaded();
+      // 卡住：promise 既不 resolve 也不 reject
+      return new Promise<void>(() => {});
+    });
+
+    await checkForUpdate(50);
+    void downloadAndInstall(() => {});
+    await downloadDone;
+    // 安装阶段已开始，这个句柄不能被释放
+    await disposeNativeUpdate();
+    expect(stub.close).not.toHaveBeenCalled();
+
+    // 之后用户再次打开「关于」触发检查：应该能拿到并释放一个新句柄
+    mockReleases();
+    await checkForUpdate(50);
+    await disposeNativeUpdate();
+    expect(stub.close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("连续检查不堆积句柄", () => {
+  afterEach(() => {
+    stub.close.mockClear();
+    stub.downloadAndInstall.mockReset();
+    clearReleaseCache();
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * 「关于」对话框打开时会自动检查，用户还可能再点一次「检查更新」。
+   * 两次检查各拿到一个句柄，后一个覆盖 pendingUpdate 时若不释放前一个，
+   * 长期反复操作会持续泄漏资源表条目。这里用两次连续检查模拟。
+   */
+  it("前一次检查的句柄在下次检查开始时被释放", async () => {
+    mockReleases();
+    await checkForUpdate(50);
+
+    // 第二次检查：开头会 dispose 掉上一轮句柄
+    mockReleases();
+    await checkForUpdate(50);
+
+    expect(stub.close).toHaveBeenCalledTimes(1);
+
+    // 收尾释放最后那个句柄
+    await disposeNativeUpdate();
+    expect(stub.close).toHaveBeenCalledTimes(2);
+  });
+});

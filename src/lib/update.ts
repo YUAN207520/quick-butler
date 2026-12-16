@@ -96,7 +96,7 @@ export async function checkForUpdate(timeoutMs = 25000): Promise<UpdateInfo | nu
         installable: true,
       };
     }
-    pendingUpdate = custom.update;
+    adoptUpdate(custom.update);
     return {
       available: true,
       latest: custom.update.version,
@@ -118,7 +118,7 @@ export async function checkForUpdate(timeoutMs = 25000): Promise<UpdateInfo | nu
         installable: true,
       };
     }
-    pendingUpdate = native.update;
+    adoptUpdate(native.update);
     return {
       available: true,
       latest: native.update.version,
@@ -132,13 +132,45 @@ export async function checkForUpdate(timeoutMs = 25000): Promise<UpdateInfo | nu
   return remote ? { ...remote, installable: false } : null;
 }
 
+/**
+ * 尽力释放一个句柄，不等待结果。
+ *
+ * close() 没有超时保证，异常时可能永不 settle。调用方都是「顺手清理」，
+ * 不该被它拖住，所以这里不 await，只挂回收。
+ */
+function closeQuietly(u: Update): void {
+  try {
+    void Promise.resolve(u.close()).catch(() => {});
+  } catch {
+    // 同步抛错也忽略
+  }
+}
+
 /** 丢弃一条通道的结果：句柄没人接收时必须 close，否则插件侧资源一直占着 */
 function discardUpdate(pending: Promise<{ update: Update | null }>): void {
   void pending
-    .then((r) => r.update?.close())
+    .then((r) => {
+      if (r.update) closeQuietly(r.update);
+    })
     .catch(() => {
       // 句柄取用失败时无事可做，静默即可
     });
+}
+
+/**
+ * 接管一个句柄作为当前待用更新。
+ *
+ * 「关于」对话框打开时会自动检查，用户也可能同时点「检查更新」，
+ * 两次检查各自拿到一个句柄，后返回的直接覆盖 pendingUpdate 会让前一个
+ * 永远无人释放。长期反复操作会持续漏资源表条目，所以覆盖时必须先关旧的。
+ * 正在安装的那个句柄例外：那些字节安装器还要用。
+ */
+function adoptUpdate(next: Update): void {
+  const prev = pendingUpdate;
+  pendingUpdate = next;
+  if (!prev || prev === next) return;
+  if (installPhaseStarted && prev === installingUpdate) return;
+  closeQuietly(prev);
 }
 
 /**
@@ -312,6 +344,16 @@ async function checkRemoteVersion(timeoutMs: number): Promise<UpdateInfo | null>
 let installPhaseStarted = false;
 
 /**
+ * 已进入安装阶段的那个句柄本身。
+ *
+ * 只靠 installPhaseStarted 这个布尔量不够：若安装阶段的 promise 既不
+ * resolve 也不 reject（异常环境），标记会永久为真，此后每次检查拿到的
+ * 新句柄都会因这道闸门而无法释放，一次漏一个。改成按「是不是同一个句柄」
+ * 判断后，新句柄总能正常释放，泄漏被限制在最多那一个在途句柄上。
+ */
+let installingUpdate: Update | null = null;
+
+/**
  * 下载并安装更新。
  * Windows 上插件会在安装器成功启动后自行退出当前应用，安装完成后
  * 不会自动重启——本函数因此不会正常返回，调用方只需处理下载阶段的
@@ -321,6 +363,7 @@ export async function downloadAndInstall(onProgress: DownloadProgress): Promise<
   const update = pendingUpdate;
   if (!update) throw new Error("没有可用的更新，请重新检查");
   installPhaseStarted = false;
+  installingUpdate = null;
   let received = 0;
   let total = 0;
   try {
@@ -338,6 +381,7 @@ export async function downloadAndInstall(onProgress: DownloadProgress): Promise<
           case "Finished":
             // 下载收尾即进入安装阶段：此后不能再释放后端已下载的字节
             installPhaseStarted = true;
+            installingUpdate = update;
             onProgress(total, total);
             break;
         }
@@ -356,25 +400,40 @@ export async function downloadAndInstall(onProgress: DownloadProgress): Promise<
     // 不重置的话，后续每次 dispose 都会被这段标记拦住，句柄再也回收不了。
     pendingUpdate = null;
     installPhaseStarted = false;
+    installingUpdate = null;
   } catch (e) {
     // 安装失败后可以正常释放句柄，也要让后续检查重新可用
     installPhaseStarted = false;
+    installingUpdate = null;
     throw e;
   }
 }
 
 /** 释放最近一次检查拿到的原生 Update 句柄（含已下载的临时文件） */
 export async function disposeNativeUpdate(): Promise<void> {
-  // 安装器正拿着这些字节运行，close() 会把它弄断。
-  // 安装器启动后进程随即退出，资源交给系统回收。
-  if (installPhaseStarted) return;
   const pending = pendingUpdate;
   pendingUpdate = null;
   if (!pending) return;
+  // 只放过「正在被安装器使用的那个句柄」；其余句柄一律释放。
+  // 用身份比对而非全局布尔量，避免异常环境下把后续所有句柄都锁死。
+  if (installPhaseStarted && pending === installingUpdate) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await pending.close();
+    // close() 本身没有超时保证：若插件侧异常导致它永不 settle，
+    // 直接 await 会让下一次更新检查永久卡在「正在检查」。
+    // 超时后不再等待，句柄状态交给插件自己做最终回收。
+    await Promise.race([
+      pending.close(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 5000);
+      }),
+    ]);
   } catch {
     // 句柄已失效时忽略：不影响用户继续使用
+  } finally {
+    // 正常路径下 close 很快返回，这里的定时器必须清掉，
+    // 否则频繁检查会积下一批无人清理的 5 秒计时器
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
