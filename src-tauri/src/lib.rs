@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -105,18 +105,21 @@ fn validate_content_size(content: &str) -> Option<String> {
 }
 
 /// 读取文本文件，并强制 MAX_CONFIG_BYTES 上限。
-/// 先查 metadata 再读，避免把超大文件整个读进内存；
-/// 配置主路径（load_config）与导入路径（read_text_from）共用此逻辑。
+///
+/// 不能「先 metadata 再 read_to_string」：两步之间文件可被写大（TOCTOU），
+/// 超大文件仍会整个读进内存。改为最多只读 MAX_CONFIG_BYTES + 1 字节，
+/// 多出来的那一个字节用于判断是否超限。
 fn read_capped_text(path: &Path) -> Result<String, String> {
-    let size = fs::metadata(path)
-        .map_err(|e| format!("读取文件失败：{e}"))?
-        .len();
-    if size > MAX_CONFIG_BYTES as u64 {
-        return Err(format!(
-            "配置文件过大：{size} 字节，上限 {MAX_CONFIG_BYTES} 字节"
-        ));
+    let file = fs::File::open(path).map_err(|e| format!("读取文件失败：{e}"))?;
+    let mut buf = Vec::new();
+    // take 限制读取字节数，避免超大文件把内存吃满
+    file.take(MAX_CONFIG_BYTES as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("读取文件失败：{e}"))?;
+    if buf.len() > MAX_CONFIG_BYTES {
+        return Err(format!("配置文件过大：超过 {MAX_CONFIG_BYTES} 字节上限"));
     }
-    fs::read_to_string(path).map_err(|e| format!("读取文件失败：{e}"))
+    String::from_utf8(buf).map_err(|_| "配置文件不是合法的 UTF-8 文本".to_string())
 }
 
 fn validate_launch_args(req: &LaunchRequest) -> Option<String> {
@@ -155,6 +158,16 @@ fn require_existing(raw: &str) -> Result<PathBuf, String> {
         return Err(format!("路径不存在：{}", trimmed));
     }
     Ok(path)
+}
+
+/// 与 `require_existing` 相同，但同时判定目标是否目录。
+///
+/// 目录判定（`is_dir`）也是一次 stat 调用，在断连的网络盘上同样会阻塞数十秒。
+/// 必须和存在性检查在同一段阻塞任务里完成，否则又回到异步执行器线程上做 stat。
+fn require_existing_kind(raw: &str) -> Result<(PathBuf, bool), String> {
+    let path = require_existing(raw)?;
+    let is_dir = path.is_dir();
+    Ok((path, is_dir))
 }
 
 /// 把 `~`、`%USERPROFILE%` 之类的常见占位符展开为真实路径。
@@ -282,14 +295,9 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
             // 存在性与目录判断放到阻塞线程池：网络盘/断开的挂载点上
             // path.exists() 可能阻塞数十秒，会冻结同一个异步 worker
             let t = target.clone();
-            match tauri::async_runtime::spawn_blocking(move || require_existing(&t)).await {
-                Ok(Ok(path)) => {
-                    if path.is_dir() {
-                        reveal_dir(&path)
-                    } else {
-                        err(format!("不是目录：{target}"))
-                    }
-                }
+            match tauri::async_runtime::spawn_blocking(move || require_existing_kind(&t)).await {
+                Ok(Ok((path, true))) => reveal_dir(&path),
+                Ok(Ok((_, false))) => err(format!("不是目录：{target}")),
                 Ok(Err(e)) => err(e),
                 Err(e) => err(format!("检查路径失败：{e}")),
             }
@@ -297,14 +305,9 @@ async fn open_target<R: Runtime>(app: AppHandle<R>, req: LaunchRequest) -> Launc
         TargetKind::File => {
             // 目录误标为文件时自动降级为打开所在目录
             let t = target.clone();
-            match tauri::async_runtime::spawn_blocking(move || require_existing(&t)).await {
-                Ok(Ok(path)) => {
-                    if path.is_dir() {
-                        reveal_dir(&path)
-                    } else {
-                        open_file(&app, &path)
-                    }
-                }
+            match tauri::async_runtime::spawn_blocking(move || require_existing_kind(&t)).await {
+                Ok(Ok((path, true))) => reveal_dir(&path),
+                Ok(Ok((path, false))) => open_file(&app, &path),
                 Ok(Err(e)) => err(e),
                 Err(e) => err(format!("检查路径失败：{e}")),
             }
@@ -1531,6 +1534,25 @@ mod tests {
     }
 
     #[test]
+    fn require_kind_reports_file_and_dir() {
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+        let (file, is_dir) = require_existing_kind(&format!("{windir}\\System32\\notepad.exe"))
+            .expect("notepad.exe 应该存在");
+        assert!(!is_dir);
+        assert!(file.is_file());
+
+        let (dir, is_dir) = require_existing_kind(&windir).expect("Windows 目录应该存在");
+        assert!(is_dir);
+        assert!(dir.is_dir());
+    }
+
+    #[test]
+    fn require_kind_rejects_missing_path() {
+        assert!(require_existing_kind("Z:\\definitely\\not\\here.txt").is_err());
+        assert!(require_existing_kind("   ").is_err());
+    }
+
+    #[test]
     fn probe_rejects_bad_url_scheme() {
         let res = tauri::async_runtime::block_on(probe_target(LaunchRequest {
             kind: TargetKind::Url,
@@ -1652,6 +1674,20 @@ mod tests {
         fs::write(&path, "{\"a\":1}").unwrap();
 
         assert_eq!(read_capped_text(&path).unwrap(), "{\"a\":1}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_capped_text_rejects_non_utf8() {
+        // GBK 编码的「中文」：不是合法 UTF-8，应给出可读错误而不是 panic
+        let dir = std::env::temp_dir().join(format!("qb_cap_gbk_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("gbk.json");
+        fs::write(&path, [0xD6, 0xD0, 0xCE, 0xC4]).unwrap();
+
+        let err = read_capped_text(&path).expect_err("非 UTF-8 文件应被拒绝");
+        assert!(err.contains("UTF-8"), "错误信息应说明编码问题：{err}");
 
         let _ = fs::remove_dir_all(&dir);
     }

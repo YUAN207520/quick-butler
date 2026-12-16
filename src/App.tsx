@@ -32,12 +32,21 @@ export default function App() {
 
   // 首帧渲染后显示主窗口，避免看到空白或按钮突变的中间态；2 秒兜底强制显示
   useEffect(() => {
-    const raf = requestAnimationFrame(() => {
-      requestAnimationFrame(() => void showMainWindow());
-    });
+    // 兜底定时器必须在 rAF 路径成功后立即清掉：否则正常启动时
+    // 2 秒后还会再调一次 showMainWindow（重复 unminimize/show/focus）
     const fallback = setTimeout(() => void showMainWindow(), 2000);
+    // 两层 rAF 都要能被取消：StrictMode 下 effect 会立刻跑一次 cleanup，
+    // 若外层已执行，只取消外层 id 拦不住内层的这次调用
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => {
+        clearTimeout(fallback);
+        void showMainWindow();
+      });
+    });
     return () => {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(outer);
+      if (inner) cancelAnimationFrame(inner);
       clearTimeout(fallback);
     };
   }, []);

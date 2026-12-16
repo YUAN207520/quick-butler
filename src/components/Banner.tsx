@@ -18,13 +18,21 @@ export const Banner = memo(function Banner() {
 
   // 输入即写入 store：写盘节流交给 store 的保存防抖，
   // 这样即使输入后立刻关窗（不触发 blur / 防抖未到期）签名也不会丢。
-  const handleChange = (value: string) => {
-    setDraft(value);
+  //
+  // 中文输入法组合期间不写 store：拼音中间态会逐键写盘，
+  // 若此时进程被杀，持久化的就是半截拼音。组合结束后再提交一次。
+  const commit = (value: string) => {
     const next = value.trim();
     // 仅在内容真的变化时写 store，避免纯空格输入触发无谓写盘
     if (next && next !== useConfigStore.getState().config.designer) {
       renameDesigner(value);
     }
+  };
+
+  const handleChange = (value: string, composing: boolean) => {
+    setDraft(value);
+    if (composing) return;
+    commit(value);
   };
 
   return (
@@ -45,7 +53,10 @@ export const Banner = memo(function Banner() {
           onFocus={() => {
             editingRef.current = true;
           }}
-          onChange={(e) => handleChange(e.target.value)}
+          // onChange 的 nativeEvent 在类型上是泛化 Event，实际是 InputEvent，带 isComposing
+          onChange={(e) => handleChange(e.target.value, (e.nativeEvent as InputEvent).isComposing)}
+          // 组合结束（如拼音上屏）时补交一次：组合期间被跳过的写入在此落地
+          onCompositionEnd={(e) => commit(e.currentTarget.value)}
           onBlur={() => {
             editingRef.current = false;
             // 清空时回退默认署名，避免界面上出现空署名

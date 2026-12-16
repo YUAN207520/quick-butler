@@ -152,4 +152,45 @@ describe("useFocusTrap", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(outside);
   });
+
+  it("常驻挂载（active 翻转）时，每次关闭都把焦点还给当次的触发按钮", async () => {
+    // 回归用例：ConfirmDialog 常驻挂载、用 active=open 控制。
+    // 若只在首次渲染记录还原点，记下的永远是 body，
+    // 每次确认框关闭后焦点都落回 body 而不是触发它的按钮。
+    const user = userEvent.setup();
+
+    function Dialog() {
+      const [open, setOpen] = useState(false);
+      const trapRef = useFocusTrap<HTMLDivElement>(open);
+      return (
+        <div>
+          <button data-testid="trigger-a" onClick={() => setOpen(true)}>
+            打开A
+          </button>
+          <button data-testid="trigger-b" onClick={() => setOpen(true)}>
+            打开B
+          </button>
+          {open && (
+            <div ref={trapRef} role="alertdialog">
+              <button onClick={() => setOpen(false)}>关闭</button>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    render(<Dialog />);
+
+    const a = screen.getByTestId("trigger-a");
+    await user.click(a);
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    await user.click(screen.getByText("关闭"));
+    expect(document.activeElement).toBe(a);
+
+    // 第二次由另一个按钮打开：必须还给它，而不是沿用第一次的还原点
+    const b = screen.getByTestId("trigger-b");
+    await user.click(b);
+    await user.click(screen.getByText("关闭"));
+    expect(document.activeElement).toBe(b);
+  });
 });

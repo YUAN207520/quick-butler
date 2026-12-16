@@ -56,6 +56,17 @@ describe("isNewer", () => {
   it("本地版本更高时不提示更新", () => {
     expect(isNewer("1.0.0", "1.1.0")).toBe(false);
   });
+
+  it("预发布标签不提示更新", () => {
+    // 1.0.4-rc1 若被解析成 [1,0,4] 会误当成正式更新推给用户
+    expect(isNewer("1.0.4-rc1", "1.0.3")).toBe(false);
+    expect(isNewer("1.0.4-beta.2", "1.0.3")).toBe(false);
+    expect(isNewer("2.0.0-alpha", "1.9.9")).toBe(false);
+  });
+
+  it("构建元数据不影响比较", () => {
+    expect(isNewer("1.0.4+build.7", "1.0.3")).toBe(true);
+  });
 });
 
 describe("checkForUpdate", () => {

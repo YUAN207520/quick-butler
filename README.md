@@ -66,6 +66,9 @@
 - **完全离线环境**：请预先安装
   [WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 - **升级**：新版本直接覆盖安装，配置保存在 `%APPDATA%` 下，不受影响
+- **卸载**：从系统「设置 → 应用」或控制面板卸载即可，卸载器会同时清除
+  开机自启项。已保存的配置留在 `%APPDATA%\com.ptv1.quickbutler`，
+  如需彻底清理可手动删除该目录
 
 ---
 

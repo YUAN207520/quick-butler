@@ -23,7 +23,7 @@ import {
   toDraft,
   type ItemDraft,
 } from "./SuperItemsEditor";
-import { probeTarget, launchTarget } from "../lib/ipc";
+import { probeTarget, launchTarget, launchMultiTargets } from "../lib/ipc";
 import { parseArgs, formatArgs, validateLaunchArgs, validateTarget } from "../lib/args";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useConfigStore } from "../store/configStore";
@@ -307,16 +307,14 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
         return;
       }
       if (!checkLaunchLimits()) return;
-      const results = await Promise.all(
+      // 必须与正式点击走同一条路径：测试若并发启动，用户会以为
+      // 「测试通过」但实际点击是间隔启动（或反过来），启动间隔设置形同虚设。
+      const results = await launchMultiTargets(
         valid.map((it) => {
           const d = fromDraft(it);
-          return launchTarget({
-            kind: d.kind,
-            target: d.target,
-            args: d.args,
-            workDir: d.workDir,
-          });
+          return { kind: d.kind, target: d.target, args: d.args, workDir: d.workDir };
         }),
+        launchGapMs,
       );
       const failed = results.filter((r) => !r.ok);
       if (failed.length === 0) onNotify("success", `已打开 ${valid.length} 个目标`);

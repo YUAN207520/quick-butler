@@ -34,8 +34,12 @@ jobs:
         shell: pwsh
         env:
           INPUT_TAG: ${{ inputs.tag }}
+          # 不能把 ${{ github.ref_name }} 直接内插进脚本文本：分支/tag 名可被
+          # 精心构造，在持有签名密钥的作业里执行任意命令。经 env 传入后
+          # 只作为数据使用。
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } else { "${{ github.ref_name }}" }
+          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } else { $env:REF_NAME }
           if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "tag 格式应为 vX.Y.Z，实际为 '$tag'" }
           $ver = $tag -replace '^v', ''
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -131,6 +135,8 @@ jobs:
         with:
           name: unsigned-installer
           path: ${{ steps.asset.outputs.path }}
+          # 这只是发布链中间产物（最终产物在 Release 里），不需要长期留存
+          retention-days: 7
 
       # ── SignPath 开源免费签名 ──────────────────────────────────
       # 接入方式（详见 README「代码签名」）：
@@ -189,25 +195,35 @@ jobs:
         # 统一只通过 -f 指向临时密钥文件。
         env:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # 密钥同样经 env 传入：直接内插进脚本时，密钥里的引号/`$` 等
+          # PowerShell 特殊字符会被解释，写出的密钥文件残缺导致签名失败。
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          ASSET: ${{ steps.asset.outputs.path }}
+          VER: ${{ steps.meta.outputs.version }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          $key = "${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}"
+          $key = $env:KEY
           if (-not $key) { throw "缺少 TAURI_SIGNING_PRIVATE_KEY，无法为更新包签名" }
-          $asset = "${{ steps.asset.outputs.path }}"
-          $ver = "${{ steps.meta.outputs.version }}"
+          $asset = $env:ASSET
+          $ver = $env:VER
 
-          # signer sign 只接受「密钥文件路径」或「密钥字符串」，统一落成临时文件最稳
-          $keyFile = Join-Path $PWD "signing.key"
-          [IO.File]::WriteAllText($keyFile, $key)
-          npx tauri signer sign -f $keyFile -p "$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD" --app-version $ver $asset
-          $signExit = $LASTEXITCODE
-          Remove-Item $keyFile -Force
-          if ($signExit -ne 0) { throw "安装包签名失败（退出码 $signExit）" }
+          # 密钥落盘到临时目录而非工作目录：作业被取消或中途失败时
+          # 不会在仓库目录残留明文私钥，也不会被后续 upload-artifact 带走
+          $keyFile = Join-Path $env:RUNNER_TEMP "signing.key"
+          try {
+            [IO.File]::WriteAllText($keyFile, $key)
+            npx tauri signer sign -f $keyFile -p "$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD" --app-version $ver $asset
+            if ($LASTEXITCODE -ne 0) { throw "安装包签名失败（退出码 $LASTEXITCODE）" }
+          } finally {
+            if (Test-Path $keyFile) { Remove-Item $keyFile -Force }
+          }
           $sigFile = "$asset.sig"
           if (-not (Test-Path $sigFile)) { throw "签名文件未生成" }
           $signature = (Get-Content $sigFile -Raw).Trim()
 
-          $repo = "${{ github.repository }}"
-          $tag = "${{ steps.meta.outputs.tag }}"
+          $repo = $env:REPO
+          $tag = $env:TAG
           $url = "https://github.com/$repo/releases/download/$tag/$asset"
           $manifestJson = @{
             version = $ver

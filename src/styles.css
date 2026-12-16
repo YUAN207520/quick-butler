@@ -464,7 +464,6 @@ textarea {
 }
 
 .group-panel {
-  --panel-hue: #f6c3da;
   /* 面板/标签配色变量，由 .tone-* 类覆写 */
   --panel-border: var(--pink-border);
   --panel-top: #fde6f1;
@@ -638,6 +637,7 @@ textarea {
   /* 扣除 (行数 - 1) 个行间距；百分比高度基于内容盒，不含上下内边距 */
   grid-auto-rows: calc((100% - (var(--group-rows) - 1) * var(--group-gap)) / var(--group-rows));
   align-content: start;
+  opacity: 0.3;
 }
 
 /* 空白占位按钮：内凹的浅槽，与凸起按钮形成对比 */
@@ -740,11 +740,7 @@ textarea {
   opacity: 0.3;
 }
 
-.shortcut:focus-visible {
-  outline: 2px solid #7aa7d9;
-  outline-offset: 1px;
-}
-
+/* 按钮文字：单行截断，窄格子里也不会把按钮撑破 */
 .shortcut-label {
   position: relative;
   z-index: 1;
@@ -1805,6 +1801,66 @@ textarea {
   .search-box {
     flex-basis: 180px;
   }
+}
+
+/* 顶层错误边界的降级界面：渲染期崩溃时替代整片空白 */
+.fatal-error {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: center;
+}
+
+.fatal-error h1 {
+  margin: 0;
+  font-size: 17px;
+  letter-spacing: 0.5px;
+}
+
+.fatal-error p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.fatal-error pre {
+  max-width: 100%;
+  max-height: 120px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  font-size: 11px;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fatal-error-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.fatal-error-actions button {
+  padding: 5px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fatal-error-actions button:hover {
+  background: var(--paper-3);
 }
 
 /* 减少动画偏好 */

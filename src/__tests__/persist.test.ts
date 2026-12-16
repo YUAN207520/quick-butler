@@ -119,6 +119,27 @@ describe("loadConfig 时间戳收敛", () => {
     expect(firstStamp).toBe(1000);
     expect(config.designer).toBe("手改后");
   });
+
+  it("IPC 读取失败时不回写磁盘（避免用回退配置覆盖未知内容）", async () => {
+    // 后端异常 / 文件被独占：磁盘内容未知。
+    // 此时若把缓存或默认配置写回去，可能覆盖掉其实完好的用户数据。
+    storage.set(CACHE_KEY, JSON.stringify(makeConfig("缓存内容", 2000)));
+    invokeMock.mockRejectedValueOnce(new Error("后端不可用"));
+
+    const config = await persist.loadConfig();
+
+    expect(config.designer).toBe("缓存内容");
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "save_config")).toHaveLength(0);
+  });
+
+  it("IPC 读取失败且无缓存时使用默认配置，仍不写盘", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("后端不可用"));
+
+    const config = await persist.loadConfig();
+
+    expect(config.groups.length).toBeGreaterThan(0);
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "save_config")).toHaveLength(0);
+  });
 });
 
 describe("importConfigFrom 后处理管线", () => {

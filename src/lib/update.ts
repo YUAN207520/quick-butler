@@ -52,10 +52,16 @@ function parseVersion(v: string): number[] {
 
 /**
  * 语义化版本比较：remote 比 local 新则返回 true。
- * 只比较主.次.修订三段，忽略预发布标签（本项目的版本号不使用预发布）。
+ *
+ * 只比较主.次.修订三段。远端出现预发布标签（如 1.0.4-rc1）一律不提示：
+ * 本项目只发布正式版，预发布包不应推给普通用户；若不特殊处理，
+ * "1.0.4-rc1" 会被解析成 [1,0,4] 而被当成正式更新。
  */
 export function isNewer(remote: string, local: string): boolean {
-  const r = parseVersion(remote);
+  const cleaned = remote.trim().replace(/^v/i, "");
+  // 去掉构建元数据（+xxx）后再判断预发布后缀
+  if (cleaned.split("+")[0]!.includes("-")) return false;
+  const r = parseVersion(cleaned);
   const l = parseVersion(local);
   const len = Math.max(r.length, l.length);
   for (let i = 0; i < len; i += 1) {
@@ -246,7 +252,7 @@ async function fetchLatestRelease(timeoutMs: number): Promise<GitHubRelease | nu
   }
   if (releaseInFlight) return releaseInFlight;
 
-  releaseInFlight = (async () => {
+  const promise = (async () => {
     try {
       const res = await fetch(RELEASES_API, {
         headers: { Accept: "application/vnd.github+json" },
@@ -261,11 +267,16 @@ async function fetchLatestRelease(timeoutMs: number): Promise<GitHubRelease | nu
       return release;
     } catch {
       return null;
-    } finally {
-      releaseInFlight = null;
     }
   })();
-  return releaseInFlight;
+  releaseInFlight = promise;
+  // 仅当仍指向本次请求时才清空：若期间已有新请求覆盖，清掉会把
+  // 后来者的去重引用抹掉，导致第三个调用方重复发起请求。
+  // IIFE 内部吞掉了所有异常，这里不会产生 unhandled rejection。
+  void promise.finally(() => {
+    if (releaseInFlight === promise) releaseInFlight = null;
+  });
+  return promise;
 }
 
 /** 清空 releases 缓存。测试用；正常运行时无需调用。 */

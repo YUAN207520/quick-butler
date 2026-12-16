@@ -89,6 +89,13 @@ export function ContextMenuHost() {
 
   /** 上下键在菜单项间移动焦点，Home/End 跳到首尾。 */
   const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // 菜单不是焦点陷阱：Tab 直接关闭菜单并把焦点交还给页面，
+    // 否则焦点会跑到背后被菜单遮挡的界面上，键盘用户看不到当前位置。
+    if (e.key === "Tab") {
+      e.preventDefault();
+      hide();
+      return;
+    }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
     const nodes = Array.from(

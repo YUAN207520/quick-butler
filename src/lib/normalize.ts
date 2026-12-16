@@ -107,24 +107,17 @@ export function normalizeConfig(config: AppConfig): AppConfig {
       // 目标串同样要收敛：超长目标会让后端在启动时拒绝，
       // 而界面仍显示正常，用户只能看到「点击后报错」。
       const target = clampTarget(normalized.target);
-      const itemsChanged = normalized.items.some((it) => {
+      // 成员的目标/参数/工作目录都要收敛：超限会让后端启动时直接拒绝，
+      // 而界面仍显示「已保存」。先算出收敛结果，再统一比较、只在确有改动时换引用。
+      const newItems = normalized.items.map((it) => {
         const itArgs = clampArgsForLaunch(it.args);
         const itWorkDir = it.workDir === undefined ? undefined : clampWorkDir(it.workDir);
-        return (
-          itArgs !== it.args || itWorkDir !== it.workDir || clampTarget(it.target) !== it.target
-        );
+        const itTarget = clampTarget(it.target);
+        if (itArgs === it.args && itWorkDir === it.workDir && itTarget === it.target) return it;
+        return { ...it, target: itTarget, args: itArgs, workDir: itWorkDir };
       });
-      if (itemsChanged) {
-        normalized = {
-          ...normalized,
-          items: normalized.items.map((it) => {
-            const itArgs = clampArgsForLaunch(it.args);
-            const itWorkDir = it.workDir === undefined ? undefined : clampWorkDir(it.workDir);
-            const itTarget = clampTarget(it.target);
-            if (itArgs === it.args && itWorkDir === it.workDir && itTarget === it.target) return it;
-            return { ...it, target: itTarget, args: itArgs, workDir: itWorkDir };
-          }),
-        };
+      if (newItems.some((it, i) => it !== normalized.items[i])) {
+        normalized = { ...normalized, items: newItems };
       }
       if (
         args !== normalized.args ||

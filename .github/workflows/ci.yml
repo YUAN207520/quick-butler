@@ -11,6 +11,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# 只做检查，不需要写权限：即使依赖被投毒也无法修改仓库或发布内容
+permissions:
+  contents: read
+
 jobs:
   frontend:
     name: 前端检查

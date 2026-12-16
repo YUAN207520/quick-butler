@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 /** 可聚焦元素的选择器：与浏览器原生 Tab 顺序大致一致 */
 const FOCUSABLE =
@@ -28,17 +28,22 @@ const isTopTrap = (id: symbol): boolean =>
  */
 export function useFocusTrap<T extends HTMLElement>(active: boolean) {
   const ref = useRef<T>(null);
-  /** 打开前的焦点元素：关闭后还回去，避免键盘用户位置丢失 */
-  const restoreRef = useRef<HTMLElement | null>(null);
-
-  // 必须在渲染期记录：抽屉内的 autoFocus 输入框在 commit 阶段就会拿到焦点，
-  // 早于任何 effect。若在 effect 里读 activeElement，读到的是抽屉自己的输入框，
-  // 卸载时它已不存在，焦点只能落回 body。
-  // 渲染期读取 DOM 不是副作用，仅在首次渲染时赋值一次。
-  if (restoreRef.current === null) {
-    restoreRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  }
+  /**
+   * 打开前的焦点元素：关闭后还回去，避免键盘用户位置丢失。
+   *
+   * 必须在渲染期记录：抽屉内的 autoFocus 输入框在 commit 阶段就会拿到焦点，
+   * 早于任何 effect。若在 effect 里读 activeElement，读到的是抽屉自己的输入框，
+   * 卸载时它已不存在，焦点只能落回 body。
+   *
+   * 用 useMemo 而不是「首次渲染写 ref」：ConfirmDialog 常驻挂载、
+   * 用 active=open 控制，若只在首次渲染记录，记下的永远是 body，
+   * 每次关闭确认框焦点都落回 body 而不是触发它的按钮。
+   * useMemo 在 active 变化时重新取值，恰好覆盖这两种用法。
+   */
+  const restore = useMemo<HTMLElement | null>(() => {
+    if (!active) return null;
+    return document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }, [active]);
 
   useEffect(() => {
     if (!active) return;
@@ -90,11 +95,10 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean) {
       document.removeEventListener("keydown", onKeyDown, true);
       const i = trapStack.lastIndexOf(owner);
       if (i >= 0) trapStack.splice(i, 1);
-      const restore = restoreRef.current;
       // 只还给仍挂在文档上的元素：触发按钮可能已被删除
       if (restore && document.contains(restore)) restore.focus();
     };
-  }, [active]);
+  }, [active, restore]);
 
   return ref;
 }

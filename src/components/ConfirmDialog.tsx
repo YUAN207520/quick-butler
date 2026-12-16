@@ -49,6 +49,8 @@ export function ConfirmDialog() {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      // 中文输入法组合期间 Escape 用于取消候选词，不应关闭确认框
+      if (e.isComposing) return;
       // Enter 交给按钮原生行为：全局拦截会与「取消」按钮的激活顺序冲突
       if (e.key === "Escape") finish(false);
     };

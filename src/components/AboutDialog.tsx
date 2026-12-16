@@ -191,6 +191,8 @@ export function AboutDialog({
     const owner = pushEscOwner();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // 中文输入法组合期间 Escape 用于取消候选词，不应关闭对话框
+      if (e.isComposing) return;
       if (isConfirmOpen()) return;
       if (isTopEscOwner(owner)) requestClose();
     };

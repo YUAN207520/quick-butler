@@ -81,6 +81,9 @@ export async function loadConfig(): Promise<AppConfig> {
   // 磁盘内容存在但校验不通过：这是用户数据，不能一声不响地丢掉。
   // 先留一份现场，用户或支持人员还能找回手写的内容。
   let corruptRaw: string | null = null;
+  // IPC 本身失败（后端异常、文件被独占）时磁盘状态未知：此时即使回退到
+  // 缓存/默认配置也不能回写磁盘，否则会用默认配置覆盖掉读不出来的用户数据。
+  let diskUnreadable = false;
   try {
     const raw = await invoke<string | null>("load_config");
     if (raw) {
@@ -98,6 +101,7 @@ export async function loadConfig(): Promise<AppConfig> {
       }
     }
   } catch (e) {
+    diskUnreadable = true;
     console.warn("读取配置失败，尝试使用本地缓存", e);
   }
   if (corruptRaw) stashCorruptConfig(corruptRaw);
@@ -121,7 +125,9 @@ export async function loadConfig(): Promise<AppConfig> {
   // 两种需要落盘的情况，合并为一次写入：
   //   · 采用了较新的热备份（上次可能在防抖窗口内退出）→ 回写磁盘让两份收敛
   //   · 收敛/兼容改写了配置 → 立即落盘，避免下次启动又要在磁盘与缓存间取舍
-  if (cachedNewer || migrated) {
+  // 但 IPC 读取失败时磁盘内容未知，一律不回写：宁可下次启动再读一次，
+  // 也不能用回退的默认配置覆盖掉可能完好的用户数据。
+  if (!diskUnreadable && (cachedNewer || migrated)) {
     try {
       // saveConfig 只写磁盘；这里用同一个时间戳同步热备份，保持两份一致
       writeCacheRaw(await saveConfig(config));
