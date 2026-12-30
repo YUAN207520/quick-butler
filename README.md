@@ -131,6 +131,16 @@ cargo test            # Rust 单元测试
 `@testing-library/react`、`user-event` 与 `jest-dom` 断言
 （参考 `src/__tests__/Toasts.test.tsx`）。
 
+### E2E 冒烟测试（Windows）
+
+真实窗口冒烟：启动打包后的应用，经 WebView2 CDP 端口验证首帧渲染、新增按钮、
+配置落盘与关闭退出。数据目录隔离在 `%TEMP%\quick-butler-e2e`，不碰真实配置。
+
+```bash
+npm run e2e:build     # 用 e2e/tauri.e2e.conf.json 合并配置构建（带调试端口）
+npm run e2e           # 运行冒烟脚本（需本机 Edge WebView2 Runtime）
+```
+
 ### 构建安装包
 
 ```bash
@@ -337,15 +347,22 @@ quick-butler/
 │   └── styles.css
 ├── src-tauri/                # Rust 后端
 │   ├── src/
-│   │   ├── lib.rs            # 启动命令、配置读写、目标校验
+│   │   ├── lib.rs            # 组装：插件注册、invoke_handler、窗口事件
+│   │   ├── launch.rs         # 目标校验与启动
+│   │   ├── config_io.rs      # 配置读写 / 原子写 / 备份轮转
+│   │   ├── window_state.rs   # 窗口几何持久化
+│   │   ├── autostart.rs      # 开机自启动
+│   │   ├── updater.rs        # 更新检查
+│   │   ├── logging.rs        # 日志与 panic hook
 │   │   └── main.rs
 │   ├── capabilities/         # Tauri 权限声明
 │   ├── icons/                # 应用图标（由脚本生成）
 │   └── tauri.conf.json
+├── e2e/                      # 真实窗口冒烟（WebView2 CDP + puppeteer-core）
 ├── scripts/
 │   ├── gen-icon.mjs          # 生成源图标
 │   └── gen-icons.mjs         # 生成全套 PNG / ICO
-├── .github/workflows/ci.yml  # CI：类型检查、lint、测试、clippy
+├── .github/workflows/ci.yml  # CI：类型检查、lint、测试、clippy、E2E
 ├── eslint.config.js
 ├── .prettierrc.json
 └── vite.config.ts

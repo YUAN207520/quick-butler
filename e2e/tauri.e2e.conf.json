@@ -1,0 +1,27 @@
+{
+  "$schema": "../src-tauri/gen/schemas/desktop-schema.json",
+  "identifier": "com.ptv1.quickbutler.e2e",
+  "app": {
+    "appDirectoriesOverride": "$TEMP/quick-butler-e2e",
+    "windows": [
+      {
+        "label": "main",
+        "title": "快捷管家",
+        "width": 880,
+        "height": 503,
+        "minWidth": 780,
+        "minHeight": 440,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "resizable": true,
+        "center": true,
+        "dragDropEnabled": false,
+        "additionalBrowserArgs": "--remote-debugging-port=9333 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
+      }
+    ]
+  },
+  "bundle": {
+    "active": false
+  }
+}

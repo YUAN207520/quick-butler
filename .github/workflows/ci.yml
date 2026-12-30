@@ -83,6 +83,39 @@ jobs:
         run: cargo test
         working-directory: src-tauri
 
+  e2e:
+    name: E2E 冒烟（真实窗口）
+    # 需要真实 WebView2 与桌面会话：ubuntu-latest 无 WebView2，
+    # windows-latest 自带 Edge WebView2 Runtime，且 runner 有交互桌面
+    runs-on: windows-latest
+    needs: backend
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: 缓存构建产物
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: 安装依赖
+        run: npm ci
+
+      # E2E 构建复用 tauri.e2e.conf.json：额外合并调试端口与隔离的数据目录，
+      # 不改动正式构建配置
+      - name: 构建 E2E 二进制
+        run: npm run e2e:build
+
+      - name: 运行冒烟 E2E
+        run: npm run e2e
+
   supply-chain:
     name: 依赖供应链审计
     # cargo-deny-action 是 Docker 容器 action，只能在 Linux runner 上运行
