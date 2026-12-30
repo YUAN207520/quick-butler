@@ -58,5 +58,17 @@ jobs:
         uses: rustsec/actions/cargo-audit-install@1d0b89e904527e962e0423d2add11ea2208817bc # main
 
       - name: RUSTSEC 漏洞扫描
-        run: cargo audit --deny warnings
+        # 漏洞（vulnerability）默认阻断；--deny warnings 让告警也阻断。
+        # 下列 4 条 unmaintained 告警均来自 Linux 平台依赖链，上游暂无修复版本，
+        # 属只读提示，逐条豁免；出现新的告警仍会失败，需人工评估后再决定是否豁免：
+        #   chrono          ← serde_with（Linux 目标启用）      RUSTSEC-2026-0543
+        #   zbus_names      ← zbus ← tauri-plugin-opener / single-instance  RUSTSEC-2026-0371
+        #   zvariant        ← zbus                              RUSTSEC-2026-0370
+        #   zvariant_derive ← zvariant → zbus                   RUSTSEC-2026-0372
+        run: >-
+          cargo audit --deny warnings
+          --ignore RUSTSEC-2026-0543
+          --ignore RUSTSEC-2026-0371
+          --ignore RUSTSEC-2026-0370
+          --ignore RUSTSEC-2026-0372
         working-directory: src-tauri
