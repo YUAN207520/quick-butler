@@ -1,0 +1,62 @@
+name: Security
+
+on:
+  push:
+    branches: ["master"]
+  pull_request:
+    branches: ["master"]
+  schedule:
+    # 每周一 UTC 03:00 扫一次，覆盖「无代码变更但规则库更新」的情况
+    - cron: "0 3 * * 1"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: 语义代码扫描
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ["javascript-typescript"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      # action 钉到 commit SHA，理由同 ci.yml
+      - name: 初始化 CodeQL
+        uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        with:
+          language: ${{ matrix.language }}
+          queries: security-extended
+
+      - name: 分析
+        uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  rust-audit:
+    name: Rust 依赖审计（RUSTSEC）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: 安装 cargo-audit
+        # rustsec/audit-check 已 EOL，官方指引迁移到 cargo-audit-install
+        uses: rustsec/actions/cargo-audit-install@1d0b89e904527e962e0423d2add11ea2208817bc # main
+
+      - name: RUSTSEC 漏洞扫描
+        run: cargo audit --deny warnings
+        working-directory: src-tauri

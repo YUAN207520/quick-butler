@@ -9,7 +9,7 @@ import {
   repoUrl,
   retryNativeUpdate,
 } from "../lib/update";
-import { launchTarget } from "../lib/ipc";
+import { launchTarget, openLogDir } from "../lib/ipc";
 import { isTopEscOwner, pushEscOwner, removeEscOwner } from "../lib/escStack";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { isConfirmOpen, confirmDialog } from "./ConfirmDialog";
@@ -217,7 +217,13 @@ export function AboutDialog({
           <span className="confirm-title">
             <IconInfo size={13} /> 关于快捷管家
           </span>
-          <button className="drawer-close" onClick={requestClose} title="关闭" type="button">
+          <button
+            className="drawer-close"
+            onClick={requestClose}
+            title="关闭"
+            aria-label="关闭"
+            type="button"
+          >
             <IconClose size={13} />
           </button>
         </div>
@@ -258,6 +264,18 @@ export function AboutDialog({
               type="button"
             >
               版本发布 <IconExternal size={12} />
+            </button>
+            <button
+              className="about-link"
+              onClick={() => {
+                void openLogDir().then((res) => {
+                  if (!res.ok) onNotify("error", res.message);
+                });
+              }}
+              title="打开运行日志目录，排查问题时可把日志文件提供给开发者"
+              type="button"
+            >
+              诊断日志
             </button>
           </div>
         </div>

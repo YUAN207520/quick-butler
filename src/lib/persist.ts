@@ -84,6 +84,8 @@ export async function loadConfig(): Promise<AppConfig> {
   // IPC 本身失败（后端异常、文件被独占）时磁盘状态未知：此时即使回退到
   // 缓存/默认配置也不能回写磁盘，否则会用默认配置覆盖掉读不出来的用户数据。
   let diskUnreadable = false;
+  // 主文件缺失或损坏、改用了 last-known-good 备份：需要回写主文件修复
+  let restoredFromBackup = false;
   try {
     const raw = await invoke<string | null>("load_config");
     if (raw) {
@@ -106,6 +108,25 @@ export async function loadConfig(): Promise<AppConfig> {
   }
   if (corruptRaw) stashCorruptConfig(corruptRaw);
 
+  // 主文件缺失或损坏时回退到上一次保存前的有效备份（last-known-good）。
+  // 只在磁盘确实「读到了但不可用」时尝试：IPC 失败时后端状态未知，
+  // 同样不宜继续动作。
+  if (!disk && !diskUnreadable) {
+    try {
+      const raw = await invoke<string | null>("load_config_backup");
+      if (raw) {
+        const parsed = appConfigSchema.safeParse(JSON.parse(raw));
+        if (parsed.success) {
+          disk = parsed.data;
+          restoredFromBackup = true;
+          console.warn("主配置不可用，已回退到上一次备份");
+        }
+      }
+    } catch (e) {
+      console.warn("读取配置备份失败", e);
+    }
+  }
+
   // 先选出较新的一份，再做收敛：若在收敛前就落盘，会先写一份未收敛内容、
   // 收敛后又写一次，既多写一次盘又短暂把非法数据（超容量、重复 id）写进磁盘。
   //
@@ -122,15 +143,18 @@ export async function loadConfig(): Promise<AppConfig> {
   const config = postProcessConfig(picked);
   const migrated = config.groups !== picked.groups || config.designer !== picked.designer;
 
-  // 两种需要落盘的情况，合并为一次写入：
+  // 需要落盘的几种情况，合并为一次写入：
   //   · 采用了较新的热备份（上次可能在防抖窗口内退出）→ 回写磁盘让两份收敛
   //   · 收敛/兼容改写了配置 → 立即落盘，避免下次启动又要在磁盘与缓存间取舍
+  //   · 主文件缺失/损坏而由备份恢复 → 立即把主文件修回可用状态
   // 但 IPC 读取失败时磁盘内容未知，一律不回写：宁可下次启动再读一次，
   // 也不能用回退的默认配置覆盖掉可能完好的用户数据。
-  if (!diskUnreadable && (cachedNewer || migrated)) {
+  if (!diskUnreadable && (cachedNewer || migrated || restoredFromBackup)) {
     try {
-      // saveConfig 只写磁盘；这里用同一个时间戳同步热备份，保持两份一致
-      writeCacheRaw(await saveConfig(config));
+      // saveConfig 只写磁盘；这里用同一个时间戳同步热备份，保持两份一致。
+      // 从备份恢复时显式跳过备份轮转：此时主文件是坏的，轮转会拿坏主文件
+      // 覆盖掉我们刚用来恢复的唯一一份有效备份。
+      writeCacheRaw(await saveConfig(config, { skipBackup: restoredFromBackup }));
       return config;
     } catch (e) {
       console.warn("保存配置失败，本次运行使用内存中的配置", e);
@@ -150,11 +174,20 @@ export async function loadConfig(): Promise<AppConfig> {
  * 更新的缓存。若这里用 `await` 之前的旧快照回写，保存期间产生的新改动
  * 会被旧内容覆盖，恰好破坏热备份要保护的「防抖窗口内退出」场景。
  *
+ * `skipBackup`：调用方明确知道当前主文件不可信（如启动时从 last-known-good
+ * 备份恢复）时传 true，避免后端把损坏的主文件轮转成 `.bak` 覆盖掉恢复源。
+ *
  * 返回带时间戳的实际写入内容，供确实需要同步缓存与磁盘的调用方使用。
  */
-export async function saveConfig(config: AppConfig): Promise<AppConfig> {
+export async function saveConfig(
+  config: AppConfig,
+  options: { skipBackup?: boolean } = {},
+): Promise<AppConfig> {
   const stamped: AppConfig = { ...config, version: CONFIG_VERSION, savedAt: nextStamp() };
-  await invoke("save_config", { content: JSON.stringify(stamped, null, 2) });
+  await invoke("save_config", {
+    content: JSON.stringify(stamped, null, 2),
+    skipBackup: options.skipBackup ?? false,
+  });
   return stamped;
 }
 

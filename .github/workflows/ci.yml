@@ -36,14 +36,19 @@ jobs:
       - name: 类型检查
         run: npx tsc --noEmit
 
+      # 三处版本号（package.json / tauri.conf.json / Cargo.toml）必须一致，
+      # 否则 release.yml 会在打 tag 后才失败，问题发现得太晚
+      - name: 版本号一致性
+        run: npm run version:check
+
       - name: Lint
         run: npm run lint
 
       - name: 格式检查
         run: npm run format:check
 
-      - name: 单元测试
-        run: npm test
+      - name: 单元测试（含覆盖率门禁）
+        run: npm run test:coverage
 
       # tsc 不检查 Rollup/esbuild 层面的构建错误（路径解析、动态 import、
       # define 注入等），必须真正跑一次 vite build 才算「能出包」
@@ -77,3 +82,22 @@ jobs:
       - name: 单元测试
         run: cargo test
         working-directory: src-tauri
+
+  supply-chain:
+    name: 依赖供应链审计
+    # cargo-deny-action 是 Docker 容器 action，只能在 Linux runner 上运行
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      # 依赖供应链审计：RUSTSEC 漏洞、许可证、来源白名单（见 src-tauri/deny.toml）。
+      # 用官方 action 而非本地 cargo install，避免每次 CI 编译 cargo-deny。
+      # 注意：advisories 检查需克隆 github.com/RustSec/advisory-db，偶发网络
+      # 失败会整条 job 变红（日志含 "failed to fetch advisory database"）；
+      # 此时直接重跑 job 即可，不是代码问题。
+      - name: 依赖审计（cargo-deny）
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check all
+          manifest-path: src-tauri/Cargo.toml
+          rust-version: stable

@@ -7,23 +7,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WindowEvent};
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind as LogTargetKind, TimezoneStrategy};
 use tauri_plugin_opener::OpenerExt;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-
-/// GUI 子系统进程启动控制台程序（如 reg.exe）时会弹一下黑框，
-/// 加上 CREATE_NO_WINDOW 可完全隐藏该窗口。
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// 启动一个不显示控制台窗口的命令。
-fn hidden_command(program: &str) -> Command {
-    let mut cmd = Command::new(program);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd
-}
 
 /// 按钮目标的类别。前端按类别决定校验与启动方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,7 +64,7 @@ fn ok(msg: impl Into<String>) -> LaunchResult {
 
 /// 允许打开的 URL scheme。与前端提示、opener 插件的默认权限保持一致；
 /// ftp 未列入：现代 Windows 多无关联程序，且 opener 默认 scope 也不含它。
-const URL_SCHEMES: [&str; 4] = ["http://", "https://", "mailto:", "tel:"];
+const URL_SCHEMES: [&str; 4] = ["http", "https", "mailto", "tel"];
 
 /// 启动参数上限：Windows 命令行总长约 32KB，超出会被 CreateProcess 直接拒绝。
 /// 这里提前拦截并给出可读提示，同时避免把超大 Vec 克隆进阻塞线程池。
@@ -143,8 +131,26 @@ fn validate_launch_args(req: &LaunchRequest) -> Option<String> {
 }
 
 fn is_url(raw: &str) -> bool {
-    let lower = raw.trim().to_ascii_lowercase();
-    URL_SCHEMES.iter().any(|p| lower.starts_with(p))
+    // 用 url crate 严格解析：手写 starts_with 前缀匹配会把
+    // "https://" 之类残缺串、控制字符或 "http://a\nb" 放进 ShellExecute。
+    // http(s) 必须能解析出主机名；mailto/tel 用 opaque 形式（无 host）同样合法。
+    let trimmed = raw.trim();
+    // url crate 按 WHATWG 规范会静默剥掉 URL 中的换行/制表符，
+    // 含控制字符的输入先在这里直接拒绝（避免日志注入与后续拼接歧义）
+    if trimmed.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(trimmed) else {
+        return false;
+    };
+    let scheme = parsed.scheme();
+    if !URL_SCHEMES.contains(&scheme) {
+        return false;
+    }
+    match scheme {
+        "http" | "https" => parsed.host_str().is_some(),
+        _ => true,
+    }
 }
 
 /// 检查路径是否存在，返回原始输入以便报错时提示。
@@ -393,47 +399,75 @@ async fn probe_target(req: LaunchRequest) -> LaunchResult {
                 static PROBING: AtomicUsize = AtomicUsize::new(0);
 
                 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-                if PROBING.load(Ordering::Relaxed) >= MAX_PROBE_THREADS {
-                    return err("前面还有路径校验未结束，请稍后再试");
-                }
-                PROBING.fetch_add(1, Ordering::Relaxed);
-                let (tx, rx) = std::sync::mpsc::channel::<LaunchResult>();
-                std::thread::spawn(move || {
-                    // 线程退出（正常或阻塞 IO 终于返回）时归还配额
-                    struct Slot;
-                    impl Drop for Slot {
-                        fn drop(&mut self) {
-                            PROBING.fetch_sub(1, Ordering::Relaxed);
-                        }
+                // 原子地「检查并占用」一个配额：先 load 再 fetch_add 的写法
+                // 在并发调用时会同时通过检查、把上限穿透（TOCTOU）。
+                // 用 compare_exchange 循环重试直到占到或确认已满；不依赖
+                // fetch_update/try_update（不同 Rust 版本命名不同，MSRV 为 1.77）。
+                let mut cur = PROBING.load(Ordering::Acquire);
+                loop {
+                    if cur >= MAX_PROBE_THREADS {
+                        return err("前面还有路径校验未结束，请稍后再试");
                     }
-                    let slot = Slot;
-                    let res = match kind {
-                        TargetKind::Dir => match require_existing(&target) {
-                            Ok(p) if p.is_dir() => ok("目录存在"),
-                            Ok(_) => err("该路径不是目录"),
-                            Err(e) => err(e),
-                        },
-                        TargetKind::File => match require_existing(&target) {
-                            Ok(p) if p.is_file() => ok("文件存在"),
-                            // 与 open_target 对齐：目录会被自动降级为「打开目录」，不算错误
-                            Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
-                            Ok(_) => err("该路径既不是文件也不是目录"),
-                            Err(e) => err(e),
-                        },
-                        TargetKind::App => match require_existing(&target) {
-                            Ok(p) if p.is_file() => ok("程序存在"),
-                            // 与 open_target 对齐：目录会被 open_file 交给资源管理器打开，不算错误
-                            Ok(p) if p.is_dir() => ok("该路径是目录，运行时会以资源管理器打开"),
-                            Ok(_) => err("该路径既不是文件也不是目录"),
-                            Err(e) => err(e),
-                        },
-                        TargetKind::Url => unreachable!(),
-                    };
-                    let _ = tx.send(res);
-                    // 显式释放：保证配额在发送结果后立刻归还，
-                    // 不依赖 slot 在本作用域末尾的隐式 drop
-                    drop(slot);
-                });
+                    match PROBING.compare_exchange_weak(
+                        cur,
+                        cur + 1,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    ) {
+                        Ok(_) => break,
+                        Err(actual) => cur = actual,
+                    }
+                }
+                let (tx, rx) = std::sync::mpsc::channel::<LaunchResult>();
+                // Builder::spawn 返回 io::Result：系统线程耗尽时可失败（std::thread::spawn
+                // 会直接 panic）。失败时必须归还刚占用的配额，否则配额永久泄漏。
+                let spawned =
+                    std::thread::Builder::new()
+                        .name("qb-probe".into())
+                        .spawn(move || {
+                            // 线程退出（正常或阻塞 IO 终于返回）时归还配额
+                            struct Slot;
+                            impl Drop for Slot {
+                                fn drop(&mut self) {
+                                    PROBING.fetch_sub(1, Ordering::Relaxed);
+                                }
+                            }
+                            let slot = Slot;
+                            let res = match kind {
+                                TargetKind::Dir => match require_existing(&target) {
+                                    Ok(p) if p.is_dir() => ok("目录存在"),
+                                    Ok(_) => err("该路径不是目录"),
+                                    Err(e) => err(e),
+                                },
+                                TargetKind::File => match require_existing(&target) {
+                                    Ok(p) if p.is_file() => ok("文件存在"),
+                                    // 与 open_target 对齐：目录会被自动降级为「打开目录」，不算错误
+                                    Ok(p) if p.is_dir() => {
+                                        ok("该路径是目录，运行时会以资源管理器打开")
+                                    }
+                                    Ok(_) => err("该路径既不是文件也不是目录"),
+                                    Err(e) => err(e),
+                                },
+                                TargetKind::App => match require_existing(&target) {
+                                    Ok(p) if p.is_file() => ok("程序存在"),
+                                    // 与 open_target 对齐：目录会被 open_file 交给资源管理器打开，不算错误
+                                    Ok(p) if p.is_dir() => {
+                                        ok("该路径是目录，运行时会以资源管理器打开")
+                                    }
+                                    Ok(_) => err("该路径既不是文件也不是目录"),
+                                    Err(e) => err(e),
+                                },
+                                TargetKind::Url => unreachable!(),
+                            };
+                            let _ = tx.send(res);
+                            // 显式释放：保证配额在发送结果后立刻归还，
+                            // 不依赖 slot 在本作用域末尾的隐式 drop
+                            drop(slot);
+                        });
+                if let Err(e) = spawned {
+                    PROBING.fetch_sub(1, Ordering::Relaxed);
+                    return err(format!("启动探测线程失败：{e}"));
+                }
                 match rx.recv_timeout(PROBE_TIMEOUT) {
                     Ok(res) => res,
                     Err(_) => err("路径校验超时（可能是网络盘或已断开的驱动器）"),
@@ -459,11 +493,30 @@ fn config_file(app: &AppHandle<impl Runtime>) -> Result<PathBuf, String> {
     Ok(app_data_dir(app)?.join("shortcuts.json"))
 }
 
+fn config_backup_file(app: &AppHandle<impl Runtime>) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join("shortcuts.json.bak"))
+}
+
 /// 读取配置原文。返回 None 表示首次运行。
 /// 异步执行：磁盘（尤其被安全软件扫描时）可能较慢，避免阻塞主线程。
 #[tauri::command]
 async fn load_config<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
     let path = config_file(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if !path.exists() {
+            return Ok(None);
+        }
+        read_capped_text(&path).map(Some)
+    })
+    .await
+    .map_err(|e| format!("读取任务异常：{e}"))?
+}
+
+/// 读取上一次保存前的有效配置（last-known-good 备份）。
+/// 主文件缺失或内容损坏时由前端回退使用。
+#[tauri::command]
+async fn load_config_backup<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+    let path = config_backup_file(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         if !path.exists() {
             return Ok(None);
@@ -531,21 +584,66 @@ fn cleanup_stale_temp_files(dir: &Path, not_after: std::time::SystemTime) {
         };
         if stale {
             if let Err(e) = fs::remove_file(entry.path()) {
-                eprintln!("清理临时文件 {} 失败：{e}", name);
+                log::warn!("清理临时文件 {} 失败：{e}", name);
             }
         }
     }
 }
 
 #[tauri::command]
-async fn save_config<R: Runtime>(app: AppHandle<R>, content: String) -> Result<(), String> {
+async fn save_config<R: Runtime>(
+    app: AppHandle<R>,
+    content: String,
+    skip_backup: Option<bool>,
+) -> Result<(), String> {
     if let Some(msg) = validate_content_size(&content) {
         return Err(msg);
     }
     let path = config_file(&app)?;
-    tauri::async_runtime::spawn_blocking(move || atomic_write_text(&path, &content))
-        .await
-        .map_err(|e| format!("保存任务异常：{e}"))?
+    let backup = config_backup_file(&app)?;
+    // 前端在「主文件损坏、刚从备份恢复」的回写路径会传 true：
+    // 此时轮转等于用损坏的主文件覆盖掉唯一的恢复源。
+    let skip_backup = skip_backup.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        if skip_backup {
+            atomic_write_text(&path, &content)
+        } else {
+            write_config_with_backup(&path, &backup, &content)
+        }
+    })
+    .await
+    .map_err(|e| format!("保存任务异常：{e}"))?
+}
+
+/// 写配置并把上一份内容转存为 last-known-good 备份。
+///
+/// 备份在覆盖前用 fs::copy 保留主文件当前字节：主文件若因磁盘故障/误编辑
+/// 损坏，下次启动可以回退到上一版有效配置。备份失败只记日志，不影响本次保存
+/// （不能因为备份写不出去就让用户丢改动）。
+///
+/// 主文件内容不是合法 JSON 时（损坏/半截写入）跳过轮转：坏的 `.bak`
+/// 没有恢复价值，还会把上一份好的备份冲掉，留下无备份可用的状态。
+/// 无法读取或超限同样按「不可信」处理。
+fn write_config_with_backup(path: &Path, backup: &Path, content: &str) -> Result<(), String> {
+    let mut backup_ok = false;
+    if path.exists() {
+        match read_capped_text(path) {
+            Ok(existing) => {
+                if serde_json::from_str::<serde_json::Value>(&existing).is_ok() {
+                    backup_ok = true;
+                } else {
+                    log::warn!("现有配置不是合法 JSON，跳过备份轮转以保留上一份有效备份");
+                }
+            }
+            Err(e) => log::warn!("读取现有配置失败，跳过备份轮转：{e}"),
+        }
+    }
+    if backup_ok {
+        if let Err(e) = fs::copy(path, backup) {
+            log::warn!("备份上一份配置失败：{e}");
+        }
+    }
+    atomic_write_text(path, content)
 }
 
 /// 更新仓库坐标，与前端 `REPO` 保持一致。
@@ -726,90 +824,126 @@ fn validated_config_path(raw: &str) -> Result<PathBuf, String> {
 }
 
 /// 把配置文本写到任意路径（导出用）。
+///
+/// 路径校验整体移入阻塞任务内、且紧邻写入执行：校验与写入之间若隔着
+/// 线程池调度，攻击者可在这段窗口里用 junction / 符号链接替换目标或其父目录
+/// （校验通过的是旧路径，落盘的是新链接指向的位置）。同线程内连续执行把
+/// 窗口压到微秒级；句柄级彻底方案见 SECURITY.md「已知限制」。
 #[tauri::command]
 async fn write_text_to(path: String, content: String) -> Result<(), String> {
     if let Some(msg) = validate_content_size(&content) {
         return Err(msg);
     }
-    let target = validated_config_path(&path)?;
-    tauri::async_runtime::spawn_blocking(move || atomic_write_text(&target, &content))
-        .await
-        .map_err(|e| format!("写入任务异常：{e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = validated_config_path(&path)?;
+        atomic_write_text(&target, &content)
+    })
+    .await
+    .map_err(|e| format!("写入任务异常：{e}"))?
 }
 
-/// 从任意路径读取配置文本（导入用）。
+/// 从任意路径读取配置文本（导入用）。校验与读取同线程紧邻执行，理由同上。
 #[tauri::command]
 async fn read_text_from(path: String) -> Result<String, String> {
-    let target = validated_config_path(&path)?;
-    // 与写入侧、启动加载共用同一上限：用户误选超大文件时直接拒绝，
-    // 避免一次读入数百 MB 文本再交给 JSON.parse 卡死 WebView
-    tauri::async_runtime::spawn_blocking(move || read_capped_text(&target))
-        .await
-        .map_err(|e| format!("读取任务异常：{e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = validated_config_path(&path)?;
+        // 与写入侧、启动加载共用同一上限：用户误选超大文件时直接拒绝，
+        // 避免一次读入数百 MB 文本再交给 JSON.parse 卡死 WebView
+        read_capped_text(&target)
+    })
+    .await
+    .map_err(|e| format!("读取任务异常：{e}"))?
 }
 
-const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const AUTOSTART_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const AUTOSTART_NAME: &str = "QuickButler";
+
+/// 查询 HKCU Run 项是否存在。直接读注册表而不是解析 `reg query` 的输出：
+/// 注册表 API 的「值不存在」是稳定的错误码（NotFound），与系统语言无关；
+/// 而原先匹配 reg.exe stderr 文案的方案在非中文/英文 Windows 上会失效
+///（德语、日语等系统文案不同），导致「关不掉一个本就没开启的自启」。
+#[cfg(windows)]
+fn autostart_is_enabled_named(name: &str) -> Result<bool, String> {
+    use winreg::enums::KEY_READ;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let key = match hkcu.open_subkey_with_flags(AUTOSTART_RUN_KEY, KEY_READ) {
+        Ok(k) => k,
+        // Run 键不存在 = 没有任何自启项，等价于未开启
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("读取注册表失败：{e}")),
+    };
+    match key.get_value::<String, _>(name) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("读取注册表值失败：{e}")),
+    }
+}
+
+/// 设置或取消自启。开启时写入当前可执行文件路径（带引号，兼容含空格路径）。
+#[cfg(windows)]
+fn autostart_set_named(name: &str, enabled: bool) -> Result<(), String> {
+    use winreg::enums::{KEY_READ, KEY_WRITE};
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    if enabled {
+        let exe = std::env::current_exe().map_err(|e| format!("无法定位程序路径：{e}"))?;
+        let (key, _) = hkcu
+            .create_subkey(AUTOSTART_RUN_KEY)
+            .map_err(|e| format!("打开注册表自启项失败：{e}"))?;
+        key.set_value(name, &format!("\"{}\"", exe.display()))
+            .map_err(|e| format!("写入注册表失败：{e}"))
+    } else {
+        let key = match hkcu.open_subkey_with_flags(AUTOSTART_RUN_KEY, KEY_READ | KEY_WRITE) {
+            Ok(k) => k,
+            // Run 键本就不存在：视为「已处于关闭状态」，与「未找到值」同样处理
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("打开注册表自启项失败：{e}")),
+        };
+        match key.delete_value(name) {
+            Ok(()) => Ok(()),
+            // 值本来就不存在：属于「已处于关闭状态」，视为成功，
+            // 否则用户永远关不掉一个本来就未开启的自启项
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("删除注册表值失败：{e}")),
+        }
+    }
+}
+
+/// 非 Windows 平台：本应用仅发行 Windows 版，给出明确错误而不是编译失败。
+#[cfg(not(windows))]
+fn autostart_is_enabled_named(_name: &str) -> Result<bool, String> {
+    Err("仅 Windows 支持开机自启动".to_string())
+}
+
+#[cfg(not(windows))]
+fn autostart_set_named(_name: &str, _enabled: bool) -> Result<(), String> {
+    Err("仅 Windows 支持开机自启动".to_string())
+}
 
 /// 查询是否已设置为开机自启动（HKCU Run 项是否存在）。
 #[tauri::command]
 async fn get_autostart() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let output = hidden_command("reg")
-            .args(["query", AUTOSTART_KEY, "/v", AUTOSTART_NAME])
-            .output()
-            .map_err(|e| format!("查询注册表失败：{e}"))?;
-        Ok(output.status.success())
-    })
-    .await
-    .map_err(|e| format!("查询任务异常：{e}"))?
+    tauri::async_runtime::spawn_blocking(|| autostart_is_enabled_named(AUTOSTART_NAME))
+        .await
+        .map_err(|e| format!("查询任务异常：{e}"))?
 }
 
 /// 设置或取消开机自启动。开启时写入当前可执行文件路径。
 #[tauri::command]
 async fn set_autostart(enabled: bool) -> Result<LaunchResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        if enabled {
-            let exe = std::env::current_exe().map_err(|e| format!("无法定位程序路径：{e}"))?;
-            let output = hidden_command("reg")
-                .args([
-                    "add",
-                    AUTOSTART_KEY,
-                    "/v",
-                    AUTOSTART_NAME,
-                    "/t",
-                    "REG_SZ",
-                    "/d",
-                    &format!("\"{}\"", exe.display()),
-                    "/f",
-                ])
-                .output()
-                .map_err(|e| format!("写入注册表失败：{e}"))?;
-            if output.status.success() {
-                Ok(ok("已开启开机自启动"))
+    tauri::async_runtime::spawn_blocking(move || autostart_set_named(AUTOSTART_NAME, enabled))
+        .await
+        .map_err(|e| format!("设置任务异常：{e}"))?
+        .map(|()| {
+            if enabled {
+                ok("已开启开机自启动")
             } else {
-                Err(String::from_utf8_lossy(&output.stderr).to_string())
+                ok("已关闭开机自启动")
             }
-        } else {
-            let output = hidden_command("reg")
-                .args(["delete", AUTOSTART_KEY, "/v", AUTOSTART_NAME, "/f"])
-                .output()
-                .map_err(|e| format!("删除注册表项失败：{e}"))?;
-            // 值本来就不存在时 reg 返回非零：这属于「已处于关闭状态」，
-            // 视为成功，否则用户永远关不掉一个本来就未开启的自启项。
-            // reg 的提示跟随系统语言，中英文两种文案都要覆盖。
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let missing = stderr.contains("找不到指定的注册表项或值")
-                || stderr.contains("unable to find the specified registry key or value");
-            if output.status.success() || missing {
-                Ok(ok("已关闭开机自启动"))
-            } else {
-                Err(stderr.to_string())
-            }
-        }
-    })
-    .await
-    .map_err(|e| format!("设置任务异常：{e}"))?
+        })
 }
 
 /// 在资源管理器中定位并选中当前程序所在的文件夹。
@@ -926,14 +1060,14 @@ fn load_window_state(app: &AppHandle<impl Runtime>) -> Option<WindowState> {
         // 文件不存在是新装/首次运行的正常情况，静默回退默认几何
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(e) => {
-            eprintln!("窗口状态读取失败，按默认几何启动：{e}");
+            log::warn!("窗口状态读取失败，按默认几何启动：{e}");
             return None;
         }
     };
     match serde_json::from_str(&raw) {
         Ok(state) => Some(state),
         Err(e) => {
-            eprintln!("窗口状态内容损坏，按默认几何启动：{e}");
+            log::warn!("窗口状态内容损坏，按默认几何启动：{e}");
             None
         }
     }
@@ -941,16 +1075,16 @@ fn load_window_state(app: &AppHandle<impl Runtime>) -> Option<WindowState> {
 
 fn persist_window_state(app: &AppHandle<impl Runtime>, state: WindowState) {
     let Some(path) = window_state_file(app) else {
-        eprintln!("窗口状态未保存：无法定位配置目录");
+        log::warn!("窗口状态未保存：无法定位配置目录");
         return;
     };
     let Ok(raw) = serde_json::to_string(&state) else {
-        eprintln!("窗口状态未保存：序列化失败");
+        log::warn!("窗口状态未保存：序列化失败");
         return;
     };
     // 用原子写入避免断电时留下损坏的 json，导致下次启动窗口位置异常
     if let Err(e) = atomic_write_text(&path, &raw) {
-        eprintln!("窗口状态未保存：{e}");
+        log::warn!("窗口状态未保存：{e}");
     }
 }
 
@@ -999,8 +1133,111 @@ fn capture_window_state(win: &tauri::WebviewWindow<impl Runtime>) -> Option<Wind
     })
 }
 
+/// 安装 panic 钩子：把 panic 信息写入日志文件与崩溃文件，便于事后定位。
+///
+/// release 构建 `panic = "abort"`，panic 现场无法通过界面呈现；无控制台子系统下
+/// 默认的 stderr 输出也丢失。这里同时：
+/// 1. 通过 log::error! 写入滚动日志（需日志器已初始化，否则为 no-op）；
+/// 2. 追加一份到 `%APPDATA%\com.ptv1.quickbutler\crash.log`，
+///    日志器尚未初始化时（启动极早期）也能留下记录；
+/// 3. 仍调用默认钩子，保留 debug 构建的控制台输出。
+fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload();
+        let msg = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("<non-string panic payload>");
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown location>".to_string());
+        let line = format!("[panic] {location}: {msg}");
+        log::error!("{line}");
+        // 崩溃文件独立于日志器：启动极早期的 panic 时日志目录可能尚不存在
+        if let Some(dir) = std::env::var_os("APPDATA").map(PathBuf::from) {
+            let dir = dir.join("com.ptv1.quickbutler");
+            let _ = fs::create_dir_all(&dir);
+            if let Ok(mut f) = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("crash.log"))
+            {
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let _ = writeln!(f, "[{ts}] {line}");
+            }
+        }
+        default_hook(info);
+    }));
+}
+
+/// 折叠日志消息中的换行：日志器逐条按行输出，原始换行会让一条记录
+/// 伪造出多条日志（error.stack 天然带换行），污染诊断文件。
+fn sanitize_log_line(message: &str) -> String {
+    message
+        .chars()
+        .take(2000)
+        .collect::<String>()
+        .replace("\r\n", "\\n")
+        .replace(['\r', '\n'], "\\n")
+}
+
+/// 前端错误转发：把 window.onerror / unhandledrejection 的摘要写进同一份
+/// 日志文件。只接收有限长度的纯文本，不接受任意结构化内容，避免成为写入通道。
+#[tauri::command]
+fn log_frontend_error(message: String) {
+    log::error!(target: "frontend", "{}", sanitize_log_line(&message));
+}
+
+/// 在文件管理器中打开应用日志目录（「关于」对话框的诊断入口）。
+#[tauri::command]
+async fn open_log_dir<R: Runtime>(app: AppHandle<R>) -> LaunchResult {
+    match app.path().app_log_dir() {
+        Ok(dir) => {
+            // 日志插件初始化时已建目录；若被用户删除则尽力补建（失败不单独报错，
+            // 由 open_explorer 给出具体的打开失败原因）
+            let _ = fs::create_dir_all(&dir);
+            let path = dir.clone();
+            match tauri::async_runtime::spawn_blocking(move || open_explorer(&path, false)).await {
+                Ok(Ok(_)) => ok(format!("已打开日志目录 {}", dir.display())),
+                Ok(Err(e)) => err(format!("打开日志目录失败：{e}")),
+                Err(e) => err(format!("打开任务异常：{e}")),
+            }
+        }
+        Err(e) => err(format!("无法定位日志目录：{e}")),
+    }
+}
+
 pub fn run() {
+    // 恐慌钩子必须在任何可能 panic 的代码之前安装。日志器由 tauri-plugin-log
+    // 在 setup 中初始化；钩子在此处仅依赖 log 宏（无日志器时是空操作），
+    // 所以顺序无碍，但为保证 panic 文件一定写出，把它放在最前。
+    install_panic_hook();
+
     tauri::Builder::default()
+        // 日志：写到 AppData\Local\com.ptv1.quickbutler\logs\quick-butler.log，
+        // 单文件 1MB、保留最近 5 份（轮转文件名带日期时间）。
+        // 桌面 release 是无控制台子系统，eprintln! 无处可去；落盘日志是
+        // 崩溃诊断与用户反馈的唯一可靠通道（配合「关于」里的打开日志目录）。
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .max_file_size(1_000_000)
+                .rotation_strategy(RotationStrategy::KeepSome(5))
+                .timezone_strategy(TimezoneStrategy::UseLocal)
+                .targets([
+                    Target::new(LogTargetKind::Stdout),
+                    Target::new(LogTargetKind::LogDir {
+                        file_name: Some("quick-butler".into()),
+                    }),
+                ])
+                .build(),
+        )
         // 单实例必须最先注册：第二个进程启动时会把已有窗口带到前台后立刻退出，
         // 避免多个进程同时写 shortcuts.json 互相覆盖。
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -1148,6 +1385,7 @@ pub fn run() {
             open_target,
             probe_target,
             load_config,
+            load_config_backup,
             save_config,
             write_text_to,
             read_text_from,
@@ -1155,6 +1393,8 @@ pub fn run() {
             set_autostart,
             open_app_folder,
             check_update_native,
+            log_frontend_error,
+            open_log_dir,
             show_main_window
         ])
         .build(tauri::generate_context!())
@@ -1511,6 +1751,12 @@ mod tests {
         assert!(!is_url("file:///C:/Windows"));
         assert!(!is_url("C:\\Windows\\notepad.exe"));
         assert!(!is_url(""));
+        // 严格解析后，前缀残缺 / 无主机名 / 内嵌控制字符都不再被误判为合法
+        assert!(!is_url("https://"));
+        assert!(!is_url("https://:80"));
+        assert!(!is_url("https://a\nb"));
+        assert!(!is_url("http://example.com:99999"));
+        assert!(is_url("  https://example.com/path  "));
     }
 
     #[test]
@@ -1870,5 +2116,109 @@ mod tests {
             ..base
         };
         assert!(validate_launch_args(&target_long).is_some());
+    }
+
+    /// 自启开关的完整往返：开启 → 查询为真 → 关闭 → 查询为假 → 再关一次
+    /// 仍成功（幂等）。使用带进程 id 的测试值名，绝不触碰真实的 QuickButler 项。
+    /// 验证的核心是「值不存在时关闭也成功」不依赖系统语言文案。
+    #[cfg(windows)]
+    #[test]
+    fn autostart_roundtrip_is_language_independent() {
+        let name = format!("QuickButlerTest_{}", std::process::id());
+
+        // 前置清理：上一轮异常中断可能遗留测试值
+        let _ = autostart_set_named(&name, false);
+        assert!(
+            !autostart_is_enabled_named(&name).unwrap(),
+            "初始应为未开启"
+        );
+
+        autostart_set_named(&name, true).unwrap();
+        assert!(
+            autostart_is_enabled_named(&name).unwrap(),
+            "开启后应查询为真"
+        );
+
+        autostart_set_named(&name, false).unwrap();
+        assert!(
+            !autostart_is_enabled_named(&name).unwrap(),
+            "关闭后应查询为假"
+        );
+
+        // 值本就不存在时再关闭一次仍返回成功（原先依赖本地化 stderr 文案的缺陷点）
+        autostart_set_named(&name, false).expect("重复关闭应幂等成功");
+    }
+
+    /// 保存配置时把上一份内容转存为备份；备份失败不影响本次保存。
+    #[test]
+    fn save_config_rotates_last_known_good_backup() {
+        let dir = std::env::temp_dir().join(format!("qb_backup_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shortcuts.json");
+        let backup = dir.join("shortcuts.json.bak");
+
+        // 首次保存：主文件不存在，不应凭空产生备份
+        write_config_with_backup(&path, &backup, "{\"generation\":1}").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"generation\":1}");
+        assert!(!backup.exists(), "首次保存前无旧文件，不应生成备份");
+
+        // 第二次保存：上一代内容应进入备份，主文件变成新内容
+        write_config_with_backup(&path, &backup, "{\"generation\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"generation\":2}");
+        assert_eq!(
+            fs::read_to_string(&backup).unwrap(),
+            "{\"generation\":1}",
+            "备份应保留上一代内容"
+        );
+
+        // 第三次：备份轮转到第二代
+        write_config_with_backup(&path, &backup, "{\"generation\":3}").unwrap();
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "{\"generation\":2}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 主文件损坏（不是合法 JSON）时轮转必须跳过：否则坏的 `.bak` 会
+    /// 覆盖掉上一份有效备份，恰好在最需要恢复时把退路弄丢。
+    #[test]
+    fn backup_rotation_skips_corrupt_main_file() {
+        let dir = std::env::temp_dir().join(format!("qb_backup_corrupt_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shortcuts.json");
+        let backup = dir.join("shortcuts.json.bak");
+
+        // 已有上一代有效备份；主文件被改坏（半截 JSON）
+        fs::write(&backup, "{\"generation\":1}").unwrap();
+        fs::write(&path, "{\"generation\":").unwrap();
+
+        write_config_with_backup(&path, &backup, "{\"generation\":3}").unwrap();
+
+        // 主文件被新内容修复，备份保持为旧的完整内容，不被坏文件覆盖
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"generation\":3}");
+        assert_eq!(
+            fs::read_to_string(&backup).unwrap(),
+            "{\"generation\":1}",
+            "坏主文件不应覆盖 last-known-good 备份"
+        );
+
+        // 修复后的下一轮保存恢复正常轮转
+        write_config_with_backup(&path, &backup, "{\"generation\":4}").unwrap();
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "{\"generation\":3}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_log_line_folds_newlines_and_caps_length() {
+        // CRLF 折叠为一个字面量 \n，单独的 CR/LF 也折叠
+        assert_eq!(sanitize_log_line("a\r\nb"), "a\\nb");
+        assert_eq!(sanitize_log_line("a\rb\nc"), "a\\nb\\nc");
+        assert_eq!(sanitize_log_line("单行消息"), "单行消息");
+
+        // 超长消息截断到 2000 字符（按字符而非字节，中文不会被切断）
+        let long = "错".repeat(2500);
+        assert_eq!(sanitize_log_line(&long).chars().count(), 2000);
     }
 }

@@ -11,6 +11,9 @@ const base = (size: number) => ({
   strokeWidth: 1.8,
   strokeLinecap: "round" as const,
   strokeLinejoin: "round" as const,
+  // 图标是纯装饰：读屏跳过、不可聚焦（部分旧浏览器会把 SVG 放进 Tab 序）
+  "aria-hidden": true,
+  focusable: false,
 });
 
 export const IconGlobe = ({ size = 18, className }: IconProps) => (

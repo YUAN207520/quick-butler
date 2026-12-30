@@ -5,8 +5,9 @@ import { ToastStack, useToasts } from "./components/Toasts";
 import { ConfirmDialog, confirmDialog } from "./components/ConfirmDialog";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { useConfigStore, useEditStore } from "./store/configStore";
-import { launchMultiTargets, launchTarget, showMainWindow } from "./lib/ipc";
+import { launchMultiTargets, launchTarget, logFrontendError, showMainWindow } from "./lib/ipc";
 import { exportConfigTo, importConfigFrom } from "./lib/persist";
+import { ensureCloseGuard } from "./lib/closeGuard";
 
 export default function App() {
   const init = useConfigStore((s) => s.init);
@@ -29,6 +30,33 @@ export default function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  // 关闭守卫（Alt+F4 / 任务栏关闭 / 标题栏按钮都统一走 flush → 确认 → destroy）
+  useEffect(() => {
+    void ensureCloseGuard();
+  }, []);
+
+  // 前端未捕获异常转发到后端日志文件：release 无控制台，console.error
+  // 用户看不到，落盘日志是崩溃诊断的唯一可靠通道
+  useEffect(() => {
+    const onError = (e: ErrorEvent) => {
+      logFrontendError(`${e.message} @ ${e.filename ?? "?"}:${e.lineno ?? 0}:${e.colno ?? 0}`);
+    };
+    const onRejection = (e: PromiseRejectionEvent) => {
+      const reason = e.reason;
+      const text =
+        reason instanceof Error
+          ? `${reason.name}: ${reason.message}\n${reason.stack ?? ""}`
+          : String(reason);
+      logFrontendError(`unhandledrejection: ${text}`);
+    };
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
+    };
+  }, []);
 
   // 首帧渲染后显示主窗口，避免看到空白或按钮突变的中间态；2 秒兜底强制显示
   useEffect(() => {

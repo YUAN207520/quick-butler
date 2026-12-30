@@ -1873,3 +1873,43 @@ textarea {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Windows 高对比度模式：系统会强制替换颜色，这里只保证
+   边框/焦点环仍然可见、区分度不丢（颜色由强制配色接管）。 */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+
+  .win-btn,
+  .search-clear,
+  .tool-btn,
+  .pick-btn,
+  .shortcut,
+  .shortcut-blank,
+  .group-panel,
+  .context-menu,
+  .about-link,
+  .about-dialog,
+  .confirm-dialog,
+  .drawer {
+    border: 1px solid ButtonText;
+  }
+
+  .win-btn:hover,
+  .tool-btn:hover,
+  .shortcut:hover,
+  .shortcut-blank:hover,
+  .group-panel:hover {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .update-dot {
+    forced-color-adjust: none;
+    background: Highlight;
+    border: 1px solid HighlightText;
+  }
+}

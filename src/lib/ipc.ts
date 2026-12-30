@@ -90,3 +90,21 @@ export async function showMainWindow(): Promise<void> {
     // 窗口已可见或命令不可用时忽略
   }
 }
+
+/** 把前端未捕获错误摘要写入后端日志文件（尽力而为，绝不抛出）。 */
+export function logFrontendError(message: string): void {
+  try {
+    void invoke("log_frontend_error", { message }).catch(() => {});
+  } catch {
+    // 忽略
+  }
+}
+
+/** 在资源管理器中打开应用日志目录（诊断入口）。 */
+export async function openLogDir(): Promise<LaunchResult> {
+  try {
+    return await invoke<LaunchResult>("open_log_dir");
+  } catch (e) {
+    return { ok: false, message: `打开日志目录失败：${String(e)}` };
+  }
+}

@@ -67,9 +67,10 @@ describe("loadConfig 时间戳收敛", () => {
     const config = await persist.loadConfig();
 
     expect(config.designer).toBe("新缓存");
-    // 回写磁盘走 save_config
+    // 回写磁盘走 save_config，普通保存不跳过备份轮转
     const saveCalls = invokeMock.mock.calls.filter((c) => c[0] === "save_config");
     expect(saveCalls).toHaveLength(1);
+    expect((saveCalls[0]![1] as { skipBackup?: boolean }).skipBackup).toBe(false);
   });
 
   it("只有磁盘时不抬高缓存时间戳", async () => {
@@ -235,5 +236,70 @@ describe("损坏配置留档", () => {
     await persist.loadConfig();
 
     expect(storage.has(CORRUPT_KEY)).toBe(false);
+  });
+});
+
+describe("last-known-good 备份回退", () => {
+  /** 主文件损坏（校验失败）时，应改用 load_config_backup 返回的上一版有效配置 */
+  it("主文件校验失败时回退到备份并回写主文件", async () => {
+    const good = makeConfig("备份内容", 1000);
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "load_config") return Promise.resolve(JSON.stringify({ designer: 42 }));
+      if (cmd === "load_config_backup") return Promise.resolve(JSON.stringify(good));
+      return Promise.resolve(undefined);
+    });
+
+    const config = await persist.loadConfig();
+
+    expect(config.designer).toBe("备份内容");
+    // 主文件被修复
+    const saves = invokeMock.mock.calls.filter((c) => c[0] === "save_config");
+    expect(saves).toHaveLength(1);
+    // 从备份恢复的回写必须跳过备份轮转：否则损坏主文件会把 .bak 覆盖掉
+    expect((saves[0]![1] as { skipBackup?: boolean }).skipBackup).toBe(true);
+  });
+
+  /** 主文件缺失（None）时同样回退备份；首次运行则备份也为 None，走默认配置 */
+  it("主文件缺失时回退到备份", async () => {
+    const good = makeConfig("备份内容", 1000);
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "load_config") return Promise.resolve(null);
+      if (cmd === "load_config_backup") return Promise.resolve(JSON.stringify(good));
+      return Promise.resolve(undefined);
+    });
+
+    const config = await persist.loadConfig();
+
+    expect(config.designer).toBe("备份内容");
+  });
+
+  it("主文件与备份都不可用时使用默认配置", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "load_config_backup") return Promise.resolve("{ broken");
+      return Promise.resolve(null);
+    });
+
+    const config = await persist.loadConfig();
+
+    expect(config.groups.length).toBeGreaterThan(0);
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "save_config")).toHaveLength(0);
+  });
+
+  it("主文件正常时不读取备份", async () => {
+    invokeMock.mockResolvedValueOnce(JSON.stringify(makeConfig("正常磁盘", 1000)));
+
+    await persist.loadConfig();
+
+    const backupCalls = invokeMock.mock.calls.filter((c) => c[0] === "load_config_backup");
+    expect(backupCalls).toHaveLength(0);
+  });
+
+  it("IPC 读取失败时不尝试备份（磁盘状态未知）", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("后端不可用"));
+
+    await persist.loadConfig();
+
+    const backupCalls = invokeMock.mock.calls.filter((c) => c[0] === "load_config_backup");
+    expect(backupCalls).toHaveLength(0);
   });
 });

@@ -22,6 +22,12 @@ jobs:
   build:
     name: 构建 Windows 安装包
     runs-on: windows-latest
+    # 构建来源证明（actions/attest）需要 OIDC 令牌与 attestations 写权限
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     env:
       # 为空说明尚未接入 SignPath，签名步骤会自动跳过
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -238,6 +244,60 @@ jobs:
           "manifest=latest.json" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "sigfile=$sigFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+      # 校验和与 SBOM：用户可用 `sha256sum -c SHA256SUMS.txt` 一行复核下载的文件；
+      # SBOM 作为 Release 附件与 attestation 双重留档，便于漏洞追溯。
+      - name: 生成 SHA256SUMS 与 CycloneDX SBOM
+        shell: pwsh
+        env:
+          ASSET: ${{ steps.asset.outputs.path }}
+        run: |
+          $asset = $env:ASSET
+          # 校验和必须覆盖最终发布字节：此步骤位于 SignPath 重签名与
+          # tauri signer 之后，安装包内容不会再变。
+          $lines = @(
+            "$((Get-FileHash $asset -Algorithm SHA256).Hash.ToLower())  $asset",
+            "$((Get-FileHash latest.json -Algorithm SHA256).Hash.ToLower())  latest.json"
+          )
+          [IO.File]::WriteAllText("SHA256SUMS.txt", ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          Write-Output "SHA256SUMS.txt 已生成："
+          Get-Content SHA256SUMS.txt
+
+          # CDX SBOM：以仓库目录为范围，CycloneDX JSON 格式。
+          # 工具版本固定并校验 SHA256：与「制品可复现」的目标一致，
+          # 避免 latest 漂移导致同一 tag 重跑产出不同 SBOM。
+          $syftVersion = "1.58.0"
+          $syftAsset = "syft_${syftVersion}_windows_amd64.zip"
+          $syftSha256 = "ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f"
+          $syftZip = "$env:RUNNER_TEMP\$syftAsset"
+          Invoke-WebRequest -Uri "https://github.com/anchore/syft/releases/download/v${syftVersion}/${syftAsset}" -OutFile $syftZip
+          $actual = (Get-FileHash $syftZip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $syftSha256) { throw "syft 下载校验失败：期望 $syftSha256，实际 $actual" }
+          Expand-Archive -Path $syftZip -DestinationPath $env:RUNNER_TEMP -Force
+          & "$env:RUNNER_TEMP\syft.exe" dir:src-tauri --output cyclonedx-json=sbom.cdx.json
+          if ($LASTEXITCODE -ne 0) { throw "syft 生成 SBOM 失败（退出码 $LASTEXITCODE）" }
+          if (-not (Test-Path "sbom.cdx.json")) { throw "SBOM 文件未生成" }
+          Write-Output "sbom.cdx.json 已生成（$((Get-Item sbom.cdx.json).Length) 字节）"
+
+      # 构建来源证明：把发布产物的 SHA256 与本次 GitHub Actions 运行绑定，
+      # 用户可用 `gh attestation verify <file> --repo <repo>` 验证未遭替换。
+      - name: 生成构建来源证明（SLSA provenance）
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ steps.asset.outputs.path }}
+            latest.json
+            SHA256SUMS.txt
+            sbom.cdx.json
+          show-summary: true
+
+      # SBOM 证明：把「安装包 → 依赖清单」的对应关系也签名留档
+      - name: 生成 SBOM 证明
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.asset.outputs.path }}
+          sbom-path: sbom.cdx.json
+          show-summary: true
+
       - name: 创建或更新 Release
         shell: pwsh
         env:
@@ -246,7 +306,7 @@ jobs:
           $tag = "${{ steps.meta.outputs.tag }}"
           $asset = "${{ steps.asset.outputs.path }}"
           # latest.json 是应用内更新的发现入口，必须与同版本安装包一同发布
-          $files = @($asset, "${{ steps.manifest.outputs.manifest }}")
+          $files = @($asset, "${{ steps.manifest.outputs.manifest }}", "SHA256SUMS.txt", "sbom.cdx.json")
 
           # 手动重跑同一 tag 时 Release 可能已存在，此时只替换附件
           $view = gh release view $tag --json tagName 2>$null

@@ -29,5 +29,17 @@ export default defineConfig({
     environment: "node",
     setupFiles: ["./src/__tests__/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
+    coverage: {
+      provider: "v8",
+      reporter: ["text"],
+      // 阈值略低于当前基线（语句 82% / 分支 75% / 行 83%），
+      // 只拦「明显退化」，避免为了过线写无意义测试。
+      thresholds: {
+        statements: 80,
+        branches: 70,
+        functions: 70,
+        lines: 80,
+      },
+    },
   },
 });

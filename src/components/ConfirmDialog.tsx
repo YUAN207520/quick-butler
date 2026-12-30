@@ -66,7 +66,12 @@ export function ConfirmDialog() {
       <div ref={trapRef} className="confirm-dialog" role="alertdialog" aria-modal="true">
         <div className="confirm-header">
           <span className="confirm-title">请确认</span>
-          <button className="drawer-close" onClick={() => finish(false)} title="关闭">
+          <button
+            className="drawer-close"
+            onClick={() => finish(false)}
+            title="关闭"
+            aria-label="关闭"
+          >
             <IconClose size={13} />
           </button>
         </div>

@@ -1,0 +1,43 @@
+# Rust 依赖审计策略（cargo-deny）。
+# 本项目只从 crates.io 构建（Cargo.lock 中全部 source 均为 crates.io），
+# 禁止引入之外的 registry / git 依赖，防止供应链投毒。
+[advisories]
+# 仅报告 RUSTSEC 中与本项目相关（Windows + Tauri）的漏洞；
+# 未使用的依赖告警由 yanked 检查覆盖。
+yanked = "deny"
+ignore = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# 不引入 git 依赖：git 源可被强制推送改写，无法用锁定内容复核。
+allow-git = []
+
+[licenses]
+# 允许常见的宽松/弱著佐权许可；GPL/AGPL 等强著佐权默认拒绝。
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "0BSD",
+  "Zlib",
+  "Unicode-3.0",
+  "MPL-2.0",
+  "BSL-1.0",
+  "CC0-1.0",
+  "Unlicense",
+  "OpenSSL",
+  "CDLA-Permissive-2.0",
+]
+# 自有 crate 未在 Cargo.toml 声明 license 时不误报
+private = { ignore = true }
+confidence-threshold = 0.8

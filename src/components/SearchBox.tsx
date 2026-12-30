@@ -19,7 +19,12 @@ export function SearchBox() {
         }}
       />
       {query && (
-        <button className="search-clear" onClick={() => setQuery("")} title="清除">
+        <button
+          className="search-clear"
+          onClick={() => setQuery("")}
+          title="清除"
+          aria-label="清除搜索内容"
+        >
           <IconClose size={10} />
         </button>
       )}

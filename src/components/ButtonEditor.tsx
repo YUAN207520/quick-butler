@@ -396,7 +396,12 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
           <span className="drawer-title" id="button-editor-title">
             {mode === "create" ? "新增按钮" : "编辑按钮"}
           </span>
-          <button className="drawer-close" onClick={() => void requestClose()} title="关闭">
+          <button
+            className="drawer-close"
+            onClick={() => void requestClose()}
+            title="关闭"
+            aria-label="关闭"
+          >
             <IconClose size={13} />
           </button>
         </div>
