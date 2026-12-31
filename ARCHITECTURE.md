@@ -17,15 +17,15 @@
 └──────────────────────────────────┬───────────────────────────────────────────────┘
                                    │ Tauri IPC（capability 白名单）
 ┌──────────────────────────────────┴──── Tauri 后端（Rust）─────────────────────────┐
-│  src-tauri/src/lib.rs（组装：插件注册、invoke_handler、窗口事件）                    │
-│   ├─ 配置：config_io.rs    load_config / save_config（原子写 + .bak 轮转）/ backup   │
-│   ├─ 启动：launch.rs       open_target / probe_target（并发配额 + 5s 超时 + 自定义线程）│
-│   ├─ 文件：config_io.rs    write_text_to / read_text_from（路径校验 + 大小上限）       │
-│   ├─ 自启：autostart.rs    get_autostart / set_autostart（winreg 直读写 HKCU Run）    │
-│   ├─ 更新：updater.rs      check_update_native（api.github.com 资产端点 + 连接超时）   │
-│   ├─ 日志：logging.rs      tauri-plugin-log（文件轮转）/ log_frontend_error / open_log_dir │
-│   └─ 窗口：window_state.rs window-state 持久化、关闭前 flush 协作、单实例            │
-└──────────────────────────────────────────────────────────────────────────────────┘
+│  src-tauri/src/lib.rs（组装：插件注册、invoke_handler、窗口事件）                 │
+│   ├─ 配置：config_io.rs    load_config / save_config / .bak 轮转 / 备份           │
+│   ├─ 启动：launch.rs       open_target / probe_target（并发配额 + 5s 超时）       │
+│   ├─ 文件：config_io.rs    write_text_to / read_text_from（路径校验 + 上限）      │
+│   ├─ 自启：autostart.rs    get_autostart / set_autostart（HKCU Run）              │
+│   ├─ 更新：updater.rs      check_update_native（GitHub API + 连接超时）           │
+│   ├─ 日志：logging.rs      tauri-plugin-log / log_frontend_error / open_log_dir   │
+│   └─ 窗口：window_state.rs 窗口几何持久化、关闭前 flush 协作、单实例              │
+└───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## 目录结构
@@ -43,7 +43,7 @@ src/
 
 src-tauri/
   src/lib.rs        模块组装：插件注册、invoke_handler、窗口事件与启动流程
-  src/launch.rs     启动链路：open_target / probe_target、参数与路径校验、XSS 白名单
+  src/launch.rs     启动链路：open_target / probe_target、参数与路径校验、URL scheme 白名单
   src/config_io.rs  配置读写：load/save、原子写、.bak 轮转、导入导出路径校验
   src/window_state.rs 窗口几何持久化与跨屏回退
   src/autostart.rs  HKCU Run 读写（winreg）
@@ -56,6 +56,7 @@ src-tauri/
 
 e2e/
   tauri.e2e.conf.json  E2E 覆盖配置（独立 identifier + 隔离数据目录 + CDP 调试端口）
+  build.mjs            构建 E2E 二进制到独立 target-e2e 目录，不覆盖正式产物
   smoke.mjs            冒烟脚本：CDP 连接真实窗口，验证渲染/新增按钮/落盘/关闭
 
 scripts/             gen-icon.mjs / gen-icons.mjs / version.mjs（三处版本号同步）

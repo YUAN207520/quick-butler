@@ -24,7 +24,8 @@ import puppeteer from "puppeteer-core";
 const PORT = 9333;
 const CDP_URL = `http://127.0.0.1:${PORT}`;
 const PROJECT_ROOT = resolve(import.meta.dirname, "..");
-const EXE = join(PROJECT_ROOT, "src-tauri", "target", "release", "quick-butler.exe");
+// E2E 二进制在独立 target 目录（见 e2e/build.mjs），不与正式构建产物混用
+const EXE = join(PROJECT_ROOT, "src-tauri", "target-e2e", "release", "quick-butler.exe");
 const DATA_DIR = join(tmpdir(), "quick-butler-e2e");
 const SHORTCUTS = join(DATA_DIR, "shortcuts.json");
 

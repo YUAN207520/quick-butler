@@ -6,6 +6,7 @@ dist/
 
 # Rust 构建产物
 src-tauri/target/
+src-tauri/target-e2e/
 src-tauri/gen/schemas/
 
 # 日志

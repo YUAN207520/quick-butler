@@ -1,5 +1,5 @@
 {
-  "$schema": "../src-tauri/gen/schemas/desktop-schema.json",
+  "$schema": "https://schema.tauri.app/config/2",
   "identifier": "com.ptv1.quickbutler.e2e",
   "app": {
     "appDirectoriesOverride": "$TEMP/quick-butler-e2e",

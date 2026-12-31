@@ -135,6 +135,7 @@ cargo test            # Rust 单元测试
 
 真实窗口冒烟：启动打包后的应用，经 WebView2 CDP 端口验证首帧渲染、新增按钮、
 配置落盘与关闭退出。数据目录隔离在 `%TEMP%\quick-butler-e2e`，不碰真实配置。
+E2E 二进制构建到独立的 `src-tauri/target-e2e/`，不会覆盖正式构建产物。
 
 ```bash
 npm run e2e:build     # 用 e2e/tauri.e2e.conf.json 合并配置构建（带调试端口）

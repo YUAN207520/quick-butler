@@ -103,13 +103,14 @@ jobs:
       - name: 缓存构建产物
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: "src-tauri -> target"
+          # E2E 构建用独立 target 目录（target-e2e），一并缓存
+          workspaces: "src-tauri -> target\nsrc-tauri -> target-e2e"
 
       - name: 安装依赖
         run: npm ci
 
       # E2E 构建复用 tauri.e2e.conf.json：额外合并调试端口与隔离的数据目录，
-      # 不改动正式构建配置
+      # 不改动正式构建配置；产物落在 src-tauri/target-e2e，不覆盖正式二进制
       - name: 构建 E2E 二进制
         run: npm run e2e:build
 

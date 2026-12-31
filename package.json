@@ -28,7 +28,7 @@
     "bundle": "tauri build",
     "icon": "node scripts/gen-icon.mjs && tauri icon src-tauri/icon-source.png",
     "version:check": "node scripts/version.mjs",
-    "e2e:build": "tauri build --config e2e/tauri.e2e.conf.json --no-bundle",
+    "e2e:build": "node e2e/build.mjs",
     "e2e": "node e2e/smoke.mjs"
   },
   "dependencies": {
