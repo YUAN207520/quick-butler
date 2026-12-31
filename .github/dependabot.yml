@@ -1,5 +1,8 @@
 # 依赖更新自动化：安全补丁周度汇总 PR，主版本升级单独开 PR 人工评估。
 # 所有 PR 仍走 CI 门禁（typecheck/lint/test/clippy/deny/audit）。
+#
+# 冻结期（v1.0.17 起）：主版本升级暂不自动开 PR（见各 ecosystem 的 ignore），
+# 解冻后删除 ignore 段即可恢复 major 升级 PR。
 version: 2
 updates:
   - package-ecosystem: "npm"
@@ -12,6 +15,9 @@ updates:
       npm-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "chore(deps)"
 
@@ -25,6 +31,9 @@ updates:
       cargo-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "chore(deps)"
 
@@ -37,5 +46,8 @@ updates:
     groups:
       actions-all:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "chore(ci)"
