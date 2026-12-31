@@ -215,6 +215,8 @@ export const GroupPanel = memo(function GroupPanel({
                 fillable={editing}
                 highlighted={dropTarget?.groupId === group.id && dropTarget.index === originalIndex}
                 onClick={() => handleAdd(button.id)}
+                // 非编辑模式双击空白格：直接打开该位置的新增抽屉（不切换编辑模式）
+                onDoubleClick={editing ? undefined : () => handleAdd(button.id)}
                 onDragOver={(e) => {
                   if (!editing) return;
                   dragOverButton(e, group.id, originalIndex);
@@ -288,6 +290,8 @@ export const GroupPanel = memo(function GroupPanel({
               fillable={editing}
               highlighted={dropTarget?.groupId === group.id && dropTarget.index === slotIndex}
               onClick={() => handleAdd()}
+              // 非编辑模式双击空白格：直接打开该位置的新增抽屉（不切换编辑模式）
+              onDoubleClick={editing ? undefined : () => handleAdd()}
               onDragOver={(e) => {
                 if (!editing) return;
                 dragOverButton(e, group.id, slotIndex);

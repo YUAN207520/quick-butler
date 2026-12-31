@@ -2,6 +2,9 @@ import {
   MAX_MULTI_GAP_MS,
   MAX_MULTI_ITEMS,
   MAX_WORK_DIR_LEN,
+  MAX_TARGET_LEN,
+  MAX_ARG_LEN,
+  MAX_ARGS,
   TARGET_KIND_LABEL,
   type MultiItem,
   type SingleKind,
@@ -111,6 +114,8 @@ export function SuperItemsEditor({ items, onChange, onPickItem, gapMs, onGapChan
                 className="input"
                 value={it.target}
                 spellCheck={false}
+                // 与主编辑器一致：maxLength 是字符数，按字节校验在保存前统一执行
+                maxLength={MAX_TARGET_LEN * 2}
                 placeholder={PLACEHOLDER[it.kind]}
                 onChange={(e) => updateAt(i, { target: e.target.value })}
               />
@@ -130,6 +135,7 @@ export function SuperItemsEditor({ items, onChange, onPickItem, gapMs, onGapChan
                   className="input multi-item-sub"
                   value={it.argsText}
                   spellCheck={false}
+                  maxLength={MAX_ARG_LEN * MAX_ARGS}
                   placeholder="启动参数（可选），空格分隔"
                   onChange={(e) => updateAt(i, { argsText: e.target.value })}
                 />

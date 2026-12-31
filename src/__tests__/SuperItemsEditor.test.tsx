@@ -8,7 +8,7 @@ import {
   toDraft,
   type ItemDraft,
 } from "../components/SuperItemsEditor";
-import { MAX_MULTI_GAP_MS, MAX_MULTI_ITEMS } from "../types/config";
+import { MAX_MULTI_GAP_MS, MAX_MULTI_ITEMS, MAX_TARGET_LEN } from "../types/config";
 
 /**
  * SuperItemsEditor：超级按钮成员行的编辑、类型切换、浏览按钮启用状态、
@@ -133,6 +133,15 @@ describe("SuperItemsEditor", () => {
       target: { value: String(MAX_MULTI_GAP_MS + 1) },
     });
     expect(onGapChange).toHaveBeenLastCalledWith(MAX_MULTI_GAP_MS);
+  });
+
+  it("成员目标输入框限制最大长度，防止超长粘贴绕过校验", () => {
+    renderEditor([draft({ kind: "app", target: "C:\\App\\a.exe" })]);
+    const targetInput = screen.getByPlaceholderText("C:\\Program Files\\App\\app.exe");
+    expect(targetInput).toHaveAttribute("maxlength", String(MAX_TARGET_LEN * 2));
+    // 启动参数输入同样设上限，避免保存成功、点击时才被后端拒绝
+    const argsInput = screen.getByPlaceholderText(/启动参数/);
+    expect(argsInput).toHaveAttribute("maxlength");
   });
 });
 

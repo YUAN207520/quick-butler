@@ -82,6 +82,13 @@ fn validate_launch_args(req: &LaunchRequest) -> Option<String> {
     if req.args.iter().any(|a| a.len() > MAX_ARG_LEN) {
         return Some(format!("单个启动参数过长（最多 {MAX_ARG_LEN} 字节）"));
     }
+    // 与 is_url 的判定口径保持一致：控制字符（换行、制表符等）会污染
+    // 日志（一条记录被拆成多行），也可能在命令行拼接时产生歧义，直接拒绝。
+    // 参数经 Command::args 传给 CreateProcess，不存在 shell 解释，这里
+    // 只是不给日志注入与歧义留口子。
+    if req.args.iter().any(|a| a.chars().any(|c| c.is_control())) {
+        return Some("启动参数包含控制字符（换行、制表符等）".to_string());
+    }
     if req
         .work_dir
         .as_ref()
@@ -188,7 +195,19 @@ pub(crate) fn expand(raw: &str) -> String {
 /// Rust 的 `.arg()` 会额外转义引号，导致 `/select` 开关被忽略。
 ///
 /// `select` 为 true 时在文件夹中选中 `path`，否则直接打开该目录。
+///
+/// 返回值刻意保留与 `spawn` 相同的类型：调用方只关心能否启动。
+/// 路径含 `"` 时拒绝——这类路径无法通过引号包裹安全表达，原样拼接
+/// 会让 explorer 的命令行被提前截断（虽然当前所有调用点的路径都来自
+/// 系统 API 或用户自己的配置，属于防御性校验）。
 pub(crate) fn open_explorer(path: &Path, select: bool) -> std::io::Result<std::process::Child> {
+    let raw = path.to_string_lossy();
+    if raw.contains('"') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "路径包含双引号，无法安全传递给资源管理器",
+        ));
+    }
     let mut cmd = Command::new("explorer");
     let spec = if select {
         format!("/select,\"{}\"", path.display())
@@ -692,5 +711,40 @@ mod tests {
             ..base
         };
         assert!(validate_launch_args(&target_long).is_some());
+    }
+
+    #[test]
+    fn open_explorer_rejects_path_with_quote() {
+        // 含引号的路径无法用引号包裹安全表达，原样拼接会截断 explorer 命令行
+        let err = open_explorer(Path::new("C:\\a\"b"), true).expect_err("含双引号应被拒绝");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn launch_args_reject_control_characters() {
+        let base = LaunchRequest {
+            kind: TargetKind::App,
+            target: "a.exe".into(),
+            args: vec![],
+            work_dir: None,
+        };
+        // 换行 / 制表符会污染日志（一条记录被拆成多行），也可能在命令行
+        // 拼接时产生歧义，必须在启动入口拦下
+        for bad in ["a\nb", "a\r\nb", "a\tb", "a\0b"] {
+            let req = LaunchRequest {
+                args: vec![bad.into()],
+                ..base.clone()
+            };
+            assert!(
+                validate_launch_args(&req).is_some(),
+                "含控制字符的参数应被拒绝：{bad:?}"
+            );
+        }
+        // 普通参数不受影响
+        let ok = LaunchRequest {
+            args: vec!["--profile".into(), "默认 值".into()],
+            ..base
+        };
+        assert!(validate_launch_args(&ok).is_none());
     }
 }

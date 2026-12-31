@@ -159,7 +159,9 @@ export function AppShell({
     [openButtonEditor],
   );
 
-  /** 在指定空位新增按钮 */
+  /** 在指定空位新增按钮。
+   * 编辑模式点空白格、非编辑模式双击空白格共用此入口；两者都不切换编辑模式，
+   * 避免为打开抽屉触发整张网格的编辑态重渲染。 */
   const handleAddTo = useCallback(
     (gid: string, slotId?: string) => setNewButtonGroup({ groupId: gid, slotId }),
     [setNewButtonGroup],

@@ -650,7 +650,7 @@ textarea {
   pointer-events: none;
 }
 
-/* 非编辑模式的空白格：仍可右键 */
+/* 非编辑模式下仍可交互的空白格：右键菜单 / 双击新增 */
 .shortcut-blank.contextable {
   pointer-events: auto;
 }

@@ -105,7 +105,9 @@ export function ButtonEditor({ mode, groupId, button, slotId, onClose, onNotify 
       .filter((it) => it.target.trim())
       .map((it) => serialize(it.kind, it.target, it.argsText, it.workDir));
     return (
-      label !== base.label ||
+      // 与 buildPatch 的 trim 口径一致：只在名称前后加空白不算改动，
+      // 否则关闭时会多弹一次「放弃未保存的修改」确认框
+      label.trim() !== base.label.trim() ||
       kind !== base.kind ||
       target !== base.target ||
       // 比较解析结果而非原始文本：`--x  --y` 改成 `--x --y` 得到相同的参数，

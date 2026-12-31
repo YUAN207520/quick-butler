@@ -10,6 +10,7 @@ import {
 } from "../types/config";
 import type { AppConfig, ShortcutButton } from "../types/config";
 import { createDefaultConfig } from "../lib/defaults";
+import { clampArgsForLaunch, clampTarget, clampWorkDir } from "../lib/args";
 import { makeId } from "../lib/id";
 import {
   loadConfig,
@@ -257,11 +258,20 @@ export const useConfigStore = create<ConfigState>()(
           if (b) {
             // 成员数必须在此截断：点击超级按钮会并发打开全部成员，
             // 若等下次启动由 normalize 收敛，本次会话内就会一次性拉起超量进程。
-            // 其余字段（文本长度、args 上限）由 normalize 兜底，界面上均有 maxLength。
-            const next =
-              patch.items && patch.items.length > MAX_MULTI_ITEMS
-                ? { ...patch, items: patch.items.slice(0, MAX_MULTI_ITEMS) }
-                : patch;
+            // 成员的目标/参数/工作目录同样在此收敛：输入框虽已加 maxLength，
+            // 但粘贴、程序化写入或旧数据仍可能超限，等 normalize 兜底前会先
+            // 出现「保存成功、点击才报错」。
+            let next: Partial<ShortcutButton> = patch;
+            if (patch.items) {
+              const items = patch.items.slice(0, MAX_MULTI_ITEMS).map((it) => {
+                const target = clampTarget(it.target);
+                const args = clampArgsForLaunch(it.args);
+                const workDir = it.workDir === undefined ? undefined : clampWorkDir(it.workDir);
+                if (target === it.target && args === it.args && workDir === it.workDir) return it;
+                return { ...it, target, args, workDir };
+              });
+              next = { ...patch, items };
+            }
             Object.assign(b, next);
             updated = true;
           }

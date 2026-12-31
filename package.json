@@ -1,7 +1,7 @@
 {
   "name": "quick-butler",
   "private": true,
-  "version": "1.0.16",
+  "version": "1.0.17",
   "type": "module",
   "description": "快捷管家 · 超级快捷键合集 — 一键跳转网页 / 本地路径 / 电脑应用",
   "license": "MIT",
@@ -27,6 +27,7 @@
     "tauri": "tauri",
     "bundle": "tauri build",
     "icon": "node scripts/gen-icon.mjs && tauri icon src-tauri/icon-source.png",
+    "icon:full": "node scripts/gen-icons.mjs",
     "version:check": "node scripts/version.mjs",
     "e2e:build": "node e2e/build.mjs",
     "e2e": "node e2e/smoke.mjs"

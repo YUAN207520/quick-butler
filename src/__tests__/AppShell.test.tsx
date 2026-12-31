@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig, ShortcutButton, ShortcutGroup } from "../types/config";
@@ -57,7 +58,7 @@ vi.mock("../components/AboutDialog", () => ({
   ),
 }));
 
-import { AppShell } from "../components/AppShell";
+import { AppShell, type NewButtonTarget } from "../components/AppShell";
 import { useConfigStore, useEditStore, useSearchStore } from "../store/configStore";
 
 const button = (id: string, label: string, target = "https://example.com/"): ShortcutButton => ({
@@ -87,7 +88,11 @@ const configOf = (groups: ShortcutGroup[]): AppConfig => ({
 
 const reset = (config: AppConfig) => {
   useConfigStore.setState({ config, clipboard: null, loaded: true, saveState: "idle" });
-  useEditStore.setState({ editing: false, editingButtonId: null, editingGroupId: null });
+  useEditStore.setState({
+    editing: false,
+    editingButtonId: null,
+    editingGroupId: null,
+  });
   useSearchStore.setState({ query: "" });
 };
 
@@ -240,5 +245,120 @@ describe("AppShell 搜索与抽屉", () => {
     renderShell();
 
     expect(screen.getByText("正在加载配置…")).toBeInTheDocument();
+  });
+});
+
+describe("AppShell 非编辑模式双击空白格（不进入编辑模式）", () => {
+  it("双击空白格只打开新增抽屉，不切换编辑模式", () => {
+    const setNewButtonGroup = vi.fn();
+    renderShell({ setNewButtonGroup });
+
+    const blank = document.querySelector(".shortcut-blank")!;
+    expect(blank).not.toBeNull();
+    fireEvent.doubleClick(blank);
+
+    // 关键：不进入编辑模式，避免整张网格重渲染
+    expect(useEditStore.getState().editing).toBe(false);
+    expect(setNewButtonGroup).toHaveBeenCalledWith({ groupId: "g1", slotId: undefined });
+  });
+
+  it("非编辑模式打开新增抽屉时工具栏仍不显示编辑态四项", () => {
+    const setNewButtonGroup = vi.fn();
+    renderShell({ setNewButtonGroup });
+
+    fireEvent.doubleClick(document.querySelector(".shortcut-blank")!);
+
+    expect(screen.queryByRole("button", { name: /导入/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /导出/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /开机自启/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /软件路径/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("AppShell 双击空白格完整链路（stateful 父组件）", () => {
+  /** 复刻 App.tsx 的 newButtonGroup 状态管理 */
+  function StatefulShell() {
+    const [target, setTarget] = useState<NewButtonTarget | null>(null);
+    return (
+      <AppShell
+        onLaunch={vi.fn()}
+        onDelete={vi.fn()}
+        onNotify={vi.fn()}
+        onExport={vi.fn()}
+        onImport={vi.fn()}
+        newButtonGroup={target}
+        setNewButtonGroup={setTarget}
+      />
+    );
+  }
+
+  it("非编辑模式双击空白格 → 填写并添加 → 抽屉关闭、仍停在非编辑模式", async () => {
+    reset(configOf([group("g1", [])]));
+    render(<StatefulShell />);
+
+    expect(useEditStore.getState().editing).toBe(false);
+    fireEvent.doubleClick(document.querySelector(".shortcut-blank")!);
+    expect(useEditStore.getState().editing).toBe(false);
+    expect(screen.getByRole("dialog", { name: "新增按钮" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/QFile/), { target: { value: "新按钮" } });
+    fireEvent.change(screen.getByPlaceholderText("https://example.com"), {
+      target: { value: "https://new.example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "新增按钮" })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("新按钮")).toBeInTheDocument();
+    expect(useEditStore.getState().editing).toBe(false);
+  });
+
+  it("非编辑模式双击空白格 → 取消 → 抽屉关闭、仍停在非编辑模式", async () => {
+    reset(configOf([group("g1", [])]));
+    render(<StatefulShell />);
+
+    fireEvent.doubleClick(document.querySelector(".shortcut-blank")!);
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "新增按钮" })).not.toBeInTheDocument(),
+    );
+    expect(useEditStore.getState().editing).toBe(false);
+  });
+
+  it("手动进入编辑模式后点击空白格添加，添加动作不会退出编辑模式", async () => {
+    reset(configOf([group("g1", [])]));
+    render(<StatefulShell />);
+
+    fireEvent.click(screen.getByRole("button", { name: /编辑模式/ }));
+    expect(useEditStore.getState().editing).toBe(true);
+
+    fireEvent.click(document.querySelector(".shortcut-blank.fillable")!);
+    fireEvent.change(screen.getByPlaceholderText(/QFile/), { target: { value: "手动按钮" } });
+    fireEvent.change(screen.getByPlaceholderText("https://example.com"), {
+      target: { value: "https://manual.example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "新增按钮" })).not.toBeInTheDocument(),
+    );
+    // 手动进入的编辑态：添加后仍留在编辑模式
+    expect(useEditStore.getState().editing).toBe(true);
+  });
+
+  it("手动编辑模式取消新增也不会退出编辑模式", async () => {
+    reset(configOf([group("g1", [])]));
+    render(<StatefulShell />);
+
+    fireEvent.click(screen.getByRole("button", { name: /编辑模式/ }));
+    fireEvent.click(document.querySelector(".shortcut-blank.fillable")!);
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "新增按钮" })).not.toBeInTheDocument(),
+    );
+    expect(useEditStore.getState().editing).toBe(true);
   });
 });

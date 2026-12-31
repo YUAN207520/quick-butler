@@ -142,12 +142,14 @@ export const ShortcutTile = memo(function ShortcutTile({
 
 /**
  * 空白占位按钮：保持网格完整。
- * 编辑模式下显示「+」并可点击新增；非编辑模式下只作为空占位，但仍支持右键菜单。
+ * 编辑模式下显示「+」并可点击新增；非编辑模式下只作为空占位，
+ * 但支持右键菜单，且双击可直接打开该空位的新增抽屉（不切换编辑模式）。
  */
 export function BlankTile({
   fillable = false,
   highlighted = false,
   onClick,
+  onDoubleClick,
   onDragOver,
   onDrop,
   onContextMenu,
@@ -156,17 +158,22 @@ export function BlankTile({
   /** 是否为当前拖拽落点（整格高亮） */
   highlighted?: boolean;
   onClick?: () => void;
+  /** 非编辑模式下双击空白格：直接打开该空位的新增抽屉 */
+  onDoubleClick?: () => void;
   onDragOver?: (e: React.DragEvent) => void;
   onDrop?: (e: React.DragEvent) => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   if (!fillable) {
-    // 非编辑模式：不显示 +，仅保留右键菜单入口。
-    // 绑定了右键菜单时不能标记 aria-hidden，否则可交互元素对读屏不可见
+    // 非编辑模式：不显示 +，仅保留右键菜单与双击新增入口。
+    // 绑定了交互入口时不能标记 aria-hidden，否则可交互元素对读屏不可见
+    const interactive = Boolean(onContextMenu || onDoubleClick);
     return (
       <div
-        className={`shortcut-blank${highlighted ? " drop-target" : ""}${onContextMenu ? " contextable" : ""}`}
-        aria-hidden={onContextMenu ? undefined : true}
+        className={`shortcut-blank${highlighted ? " drop-target" : ""}${interactive ? " contextable" : ""}`}
+        aria-hidden={interactive ? undefined : true}
+        title={onDoubleClick ? "双击新增按钮" : undefined}
+        onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
         onDragOver={onDragOver}
         onDrop={onDrop}

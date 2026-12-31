@@ -156,6 +156,26 @@ describe("updateButton", () => {
     state().updateButton("g1", "m1", { items });
     expect(groupById("g1").buttons[0]!.items).toHaveLength(1);
   });
+
+  it("成员目标/参数/工作目录超限时当场收敛，不等下次启动 normalize", () => {
+    const longTarget = "x".repeat(3000);
+    reset(configOf([group("g1", [{ ...button("m1"), kind: "multi", target: "", items: [] }], 2)]));
+    state().updateButton("g1", "m1", {
+      items: [
+        {
+          kind: "app",
+          target: longTarget,
+          args: ["y".repeat(5000)],
+          workDir: "z".repeat(2000),
+        },
+      ],
+    });
+    const member = groupById("g1").buttons[0]!.items[0]!;
+    const bytes = (s: string) => new TextEncoder().encode(s).length;
+    expect(bytes(member.target)).toBeLessThanOrEqual(2048);
+    expect(bytes(member.args[0]!)).toBeLessThanOrEqual(4096);
+    expect(bytes(member.workDir!)).toBeLessThanOrEqual(1024);
+  });
 });
 
 describe("removeButton", () => {

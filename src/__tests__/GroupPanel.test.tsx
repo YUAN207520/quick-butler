@@ -103,6 +103,38 @@ describe("GroupPanel 渲染与启动", () => {
     expect(props.addButtonTo).not.toHaveBeenCalled();
   });
 
+  it("非编辑模式双击空白格直接触发新增（打开该空位的新增抽屉）", () => {
+    const props = renderPanel(group("g1", []));
+    const blank = document.querySelector(".shortcut-blank")!;
+    expect(blank).not.toBeNull();
+    fireEvent.doubleClick(blank);
+    expect(props.addButtonTo).toHaveBeenCalledWith("g1", undefined);
+  });
+
+  it("编辑模式双击空白格不会误走非编辑路径，点击仍正常新增", () => {
+    const props = renderPanel(group("g1", []), { editing: true });
+    const blank = document.querySelector(".shortcut-blank.fillable")!;
+    fireEvent.doubleClick(blank);
+    expect(props.addButtonTo).not.toHaveBeenCalled();
+    fireEvent.click(blank);
+    expect(props.addButtonTo).toHaveBeenCalledWith("g1", undefined);
+  });
+
+  it("非编辑模式双击占位空白格把占位 id 传给 addButtonTo", () => {
+    const full = group(
+      "g1",
+      [
+        ...Array.from({ length: 9 }, (_, i) => button(`b${i}`, `按钮${i}`)),
+        createPlaceholder("ph1"),
+      ],
+      1,
+    );
+    const props = renderPanel(full);
+    const blank = document.querySelector(".shortcut-blank")!;
+    fireEvent.doubleClick(blank);
+    expect(props.addButtonTo).toHaveBeenCalledWith("g1", "ph1");
+  });
+
   it("编辑模式点击空白格调 addButtonTo", () => {
     const props = renderPanel(group("g1", []), { editing: true });
 
